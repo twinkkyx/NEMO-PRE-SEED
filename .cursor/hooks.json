@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "node .cursor/hooks/on-stop-verify.cjs",
+        "loop_limit": 5,
+        "timeout": 900
+      }
+    ]
+  }
+}

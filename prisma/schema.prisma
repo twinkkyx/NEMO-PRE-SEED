@@ -1,0 +1,220 @@
+// NeMo — PostgreSQL schema (run `npx prisma migrate dev` when DATABASE_URL is set)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  doctor
+  admin
+  manager
+}
+
+enum CaseStatus {
+  DRAFT_CREATED
+  AWAITING_DOCTOR_REVIEW
+  READY_TO_SUBMIT
+  SUBMITTED_TO_INSURER
+  INSURER_QUERY_RECEIVED
+  NEEDS_MORE_INFO
+  APPROVED
+  PARTIALLY_APPROVED
+  DENIED
+  CLAIM_SETTLED
+}
+
+enum DocumentType {
+  DISCHARGE_SUMMARY
+  PRESCRIPTION
+  INVESTIGATION_REPORT
+  LAB_REPORT
+  IMAGING_REPORT
+  DOCTOR_NOTE
+  ESTIMATE_SHEET
+  INSURER_FORM
+  ID_OR_POLICY
+  OTHER
+}
+
+enum AIDraftType {
+  PRIOR_AUTH
+  CLAIM_JUSTIFICATION
+  INSURER_RESPONSE
+}
+
+enum AIDraftStatus {
+  DRAFT
+  REVIEW_REQUESTED
+  APPROVED
+}
+
+enum TimelineEventType {
+  ADMISSION
+  SYMPTOMS_NOTED
+  DIAGNOSIS_ENTERED
+  LABS_UPLOADED
+  TREATMENT_STARTED
+  DISCHARGE_SUMMARY_UPLOADED
+  PRIOR_AUTH_SUBMITTED
+  INSURER_QUERY_RECEIVED
+  INSURER_RESPONSE
+  CLAIM_COMPLETED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  passwordHash String @map("password_hash")
+  role      UserRole
+  hospitalName String @map("hospital_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  doctorCases      PatientCase[]     @relation("CaseDoctor")
+  createdCases     PatientCase[]     @relation("CaseCreatedBy")
+  documents        Document[]
+  structuredEdits  StructuredField[] @relation("StructuredUpdatedBy")
+  aiDrafts         AIDraft[]
+  activities       CaseActivity[]
+
+  @@map("users")
+}
+
+model PatientCase {
+  id             String      @id @default(cuid())
+  patientName    String      @map("patient_name")
+  age            Int
+  sex            String
+  hospitalId     String      @map("hospital_id")
+  uhid           String
+  doctorId       String      @map("doctor_id")
+  insurerName    String      @map("insurer_name")
+  policyNumber   String?     @map("policy_number")
+  diagnosis      String
+  admissionDate  DateTime    @map("admission_date") @db.Date
+  dischargeDate  DateTime?   @map("discharge_date") @db.Date
+  requestedItem  String?     @map("requested_item") @db.Text
+  currentStatus  CaseStatus  @map("current_status")
+  createdById    String      @map("created_by")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+
+  doctor           User                @relation("CaseDoctor", fields: [doctorId], references: [id])
+  createdBy        User                @relation("CaseCreatedBy", fields: [createdById], references: [id])
+  documents        Document[]
+  structuredFields StructuredField[]
+  aiDrafts         AIDraft[]
+  activities       CaseActivity[]
+  insurerQueries   InsurerQuery[]
+  timelineEvents   CaseTimelineEvent[]
+
+  @@index([currentStatus])
+  @@index([insurerName])
+  @@index([admissionDate])
+  @@map("patient_cases")
+}
+
+model Document {
+  id            String       @id @default(cuid())
+  caseId        String       @map("case_id")
+  fileName      String       @map("file_name")
+  fileUrl       String       @map("file_url")
+  documentType  DocumentType @map("document_type")
+  extractedText String?      @map("extracted_text") @db.Text
+  uploadedById  String       @map("uploaded_by")
+  uploadedAt    DateTime     @default(now()) @map("uploaded_at")
+
+  case             PatientCase       @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  uploadedBy       User              @relation(fields: [uploadedById], references: [id])
+  structuredFields StructuredField[]
+
+  @@index([caseId])
+  @@map("documents")
+}
+
+model StructuredField {
+  id               String   @id @default(cuid())
+  caseId           String   @map("case_id")
+  fieldName        String   @map("field_name")
+  fieldValue       String   @map("field_value") @db.Text
+  confidenceScore  Float?   @map("confidence_score")
+  sourceDocumentId String?  @map("source_document_id")
+  updatedById      String   @map("updated_by")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  case           PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  sourceDocument Document?   @relation(fields: [sourceDocumentId], references: [id])
+  updatedBy      User        @relation("StructuredUpdatedBy", fields: [updatedById], references: [id])
+
+  @@index([caseId])
+  @@map("structured_fields")
+}
+
+model AIDraft {
+  id          String        @id @default(cuid())
+  caseId      String        @map("case_id")
+  version     Int
+  draftType   AIDraftType   @map("draft_type")
+  content     String        @db.Text
+  status      AIDraftStatus
+  createdById String        @map("created_by")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  case      PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  createdBy User        @relation(fields: [createdById], references: [id])
+
+  @@unique([caseId, version])
+  @@index([caseId])
+  @@map("ai_drafts")
+}
+
+model CaseActivity {
+  id         String   @id @default(cuid())
+  caseId     String   @map("case_id")
+  userId     String   @map("user_id")
+  actionType String   @map("action_type")
+  note       String?  @db.Text
+  oldValue   String?  @map("old_value") @db.Text
+  newValue   String?  @map("new_value") @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  case PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  user User        @relation(fields: [userId], references: [id])
+
+  @@index([caseId, createdAt])
+  @@map("case_activities")
+}
+
+model InsurerQuery {
+  id             String    @id @default(cuid())
+  caseId         String    @map("case_id")
+  queryText      String    @map("query_text") @db.Text
+  receivedAt     DateTime  @map("received_at")
+  responseDraft  String?   @map("response_draft") @db.Text
+  responseStatus String?   @map("response_status")
+  closedAt       DateTime? @map("closed_at")
+
+  case PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("insurer_queries")
+}
+
+model CaseTimelineEvent {
+  id         String             @id @default(cuid())
+  caseId     String             @map("case_id")
+  eventType  TimelineEventType  @map("event_type")
+  occurredAt DateTime           @map("occurred_at")
+  title      String
+  detail     String?            @db.Text
+
+  case PatientCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId, occurredAt])
+  @@map("case_timeline_events")
+}

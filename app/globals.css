@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8fafc;
+  --foreground: #0f172a;
 }
 
 @theme inline {
@@ -12,15 +12,174 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  /* If Geist variables are missing, fall back to system UI instead of dropping the whole stack */
+  font-family: var(--font-sans, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
+}
+
+@keyframes nemo-flow-panel {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.nemo-flow-panel {
+  animation: nemo-flow-panel 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* —— Mock EHR: animated demo “photos” (abstract, no PHI) —— */
+@keyframes ehr-demo-gradient-drift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes ehr-demo-scanline-move {
+  0% {
+    transform: translateY(-120%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes ehr-demo-shimmer-slide {
+  0% {
+    transform: translateX(-100%) skewX(-12deg);
+  }
+  100% {
+    transform: translateX(200%) skewX(-12deg);
+  }
+}
+
+@keyframes ehr-demo-frame-breathe {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.12);
+  }
+}
+
+.ehr-demo-portrait-shell {
+  position: relative;
+}
+
+.ehr-demo-portrait-grad {
+  animation: ehr-demo-gradient-drift 7.5s ease-in-out infinite;
+}
+
+.ehr-demo-scanline-wrap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ehr-demo-scanline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 32%;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(255, 255, 255, 0.22),
+    transparent
+  );
+  animation: ehr-demo-scanline-move 2.5s ease-in-out infinite;
+}
+
+.ehr-demo-scanline--slow {
+  animation-duration: 3.4s;
+}
+
+.ehr-demo-imaging-frame {
+  background: #0f1419;
+  animation: ehr-demo-frame-breathe 5s ease-in-out infinite;
+}
+
+.ehr-demo-frame-usg {
+  background:
+    radial-gradient(ellipse 58% 42% at 50% 44%, #0a1628 0%, transparent 58%),
+    radial-gradient(circle at 64% 58%, rgba(148, 163, 184, 0.28) 0%, transparent 32%),
+    linear-gradient(185deg, #0f172a 0%, #1e293b 55%, #0f172a 100%);
+}
+
+.ehr-demo-frame-echo {
+  background:
+    conic-gradient(from 200deg at 50% 100%, #0c1a2e 0deg, #1e3a5f 55deg, #334155 110deg, #0f172a 180deg, #0c1a2e 360deg);
+  opacity: 1;
+}
+
+.ehr-demo-frame-ct {
+  background:
+    radial-gradient(circle at 50% 50%, #cbd5e1 0%, #475569 18%, #1e293b 42%, #0f172a 100%);
+}
+
+.ehr-demo-frame-mri {
+  background:
+    radial-gradient(ellipse 70% 55% at 45% 48%, #312e81 0%, transparent 50%),
+    linear-gradient(135deg, #1e1b4b 0%, #0f172a 100%);
+}
+
+.ehr-demo-frame-angio {
+  background:
+    linear-gradient(90deg, #0f172a 0%, #1e293b 20%, #f59e0b 50%, #1e293b 80%, #0f172a 100%);
+  background-size: 200% 100%;
+  animation: ehr-demo-gradient-drift 4s ease-in-out infinite;
+}
+
+.ehr-demo-frame-generic {
+  background: radial-gradient(circle at 40% 40%, #334155 0%, #0f172a 70%);
+}
+
+.ehr-demo-frame-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 35%,
+    rgba(255, 255, 255, 0.12) 50%,
+    transparent 65%
+  );
+  animation: ehr-demo-shimmer-slide 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes ehr-demo-figure-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.ehr-demo-figure-bob {
+  transform-origin: 50px 58px;
+  animation: ehr-demo-figure-bob 2.7s ease-in-out infinite;
 }

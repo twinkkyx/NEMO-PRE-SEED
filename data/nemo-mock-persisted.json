@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "ehrPatients": [
+    {
+      "mrn": "MRN-AUT-1000",
+      "uhid": "UHID-AUT-1000",
+      "name": "Lalit Rai",
+      "age": 48,
+      "sex": "Male",
+      "ward": "General surgery — Ward B",
+      "admissionDate": "2026-04-09",
+      "diagnoses": [
+        "Severe Epilepsy"
+      ],
+      "problemList": [
+        {
+          "icd10": "R69",
+          "description": "Severe Epilepsy"
+        }
+      ],
+      "insurerOnFile": "HDFC Ergo",
+      "policyNumberOnFile": "259010001000B",
+      "attendingPhysician": "Dr. Devansh Gupta",
+      "documents": [
+        {
+          "id": "plain-doc-1",
+          "kind": "SURGEON_NOTE",
+          "title": "Working problems: Severe Epilepsy. No free-text clinical block was pr…",
+          "effectiveDate": "2026-04-09",
+          "summary": "Working problems: Severe Epilepsy. No free-text clinical block was provided."
+        }
+      ],
+      "labs": [],
+      "specialistNotes": [
+        {
+          "specialty": "Treating service",
+          "dated": "2026-04-09",
+          "signed": true,
+          "headline": "Active problems include Severe Epilepsy."
+        }
+      ],
+      "conservativeWeeksDocumented": 3
+    },
+    {
+      "mrn": "MRN-DEMO-1000",
+      "uhid": "UHID-DEMO-1000",
+      "name": "LALIT RAI",
+      "age": 49,
+      "sex": "Male",
+      "ward": "General surgery — Ward B",
+      "admissionDate": "2026-04-09",
+      "diagnoses": [
+        "Acute Constipation"
+      ],
+      "insurerOnFile": "Star Health",
+      "policyNumberOnFile": "STAR-DEMO-10001",
+      "attendingPhysician": "Dr. Devansh Gupta",
+      "documents": [
+        {
+          "id": "plain-doc-fallback",
+          "kind": "SURGEON_NOTE",
+          "title": "Chart summary",
+          "effectiveDate": "2026-04-09",
+          "summary": "Working problems: Acute Constipation. No free-text clinical block was provided."
+        }
+      ],
+      "labs": [],
+      "specialistNotes": [
+        {
+          "specialty": "Treating service",
+          "dated": "2026-04-09",
+          "signed": true,
+          "headline": "Active problems include Acute Constipation."
+        }
+      ],
+      "conservativeWeeksDocumented": 4
+    }
+  ],
+  "policyBanks": {}
+}

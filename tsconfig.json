@@ -24,6 +24,7 @@
   },
   "include": [
     "next-env.d.ts",
+    "data/nemo-mock-persisted.json",
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
