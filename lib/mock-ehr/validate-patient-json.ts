@@ -81,6 +81,35 @@ export function parseEhrPatientJson(raw: unknown): { ok: true; patient: EhrPatie
   if (typeof cw !== "number" || !Number.isFinite(cw) || cw < 0) {
     return { ok: false, error: "conservativeWeeksDocumented must be a non-negative number." };
   }
-
+  if (o.heightCm !== undefined) {
+    if (typeof o.heightCm !== "number" || !Number.isFinite(o.heightCm)) {
+      return { ok: false, error: "heightCm must be a number when present." };
+    }
+    if (o.heightCm < 50 || o.heightCm > 230) {
+      return { ok: false, error: "heightCm looks implausible (expected 50-230 cm)." };
+    }
+  }
+  if (o.weightKg !== undefined) {
+    if (typeof o.weightKg !== "number" || !Number.isFinite(o.weightKg)) {
+      return { ok: false, error: "weightKg must be a number when present." };
+    }
+    if (o.weightKg < 2 || o.weightKg > 300) {
+      return { ok: false, error: "weightKg looks implausible (expected 2-300 kg)." };
+    }
+  }
+  if (typeof o.age === "number" && Number.isFinite(o.age)) {
+    const age = o.age;
+    const height = typeof o.heightCm === "number" ? o.heightCm : null;
+    const weight = typeof o.weightKg === "number" ? o.weightKg : null;
+    if (age <= 8 && weight !== null && weight > 45) {
+      return { ok: false, error: `weightKg ${weight} is not plausible for age ${age} in this mock dataset.` };
+    }
+    if (age <= 8 && height !== null && height > 150) {
+      return { ok: false, error: `heightCm ${height} is not plausible for age ${age} in this mock dataset.` };
+    }
+    if (age <= 5 && weight !== null && weight > 30) {
+      return { ok: false, error: `weightKg ${weight} is not plausible for age ${age} in this mock dataset.` };
+    }
+  }
   return { ok: true, patient: o as unknown as EhrPatient };
 }

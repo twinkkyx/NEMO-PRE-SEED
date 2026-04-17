@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ensurePersistedMockDataHydrated } from "@/lib/mock-data-persisted-bootstrap";
 import { getPolicyBank } from "@/lib/insurance-engine/policy-databank";
 import { chartInsurerToPrototype, type PrototypeInsurer } from "@/lib/mock-ehr/merge-pa-form";
+import { buildPolicyRunInsights } from "@/lib/insurance-engine/policy-run-insights";
 import { getAllMockEhrPatients, getEhrPatient } from "@/lib/mock-ehr/records";
 import { getSession } from "@/lib/session";
 
@@ -28,6 +29,9 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const uhid = (searchParams.get("uhid") ?? "").trim();
   const insurerParam = searchParams.get("insurer");
+  const diagnosisParam = (searchParams.get("diagnosis") ?? "").trim();
+  const procedureParam = (searchParams.get("plannedProcedure") ?? "").trim();
+  const asOfParam = (searchParams.get("asOfDate") ?? "").trim();
 
   const chart = uhid ? getEhrPatient(uhid) : null;
   /** When a chart exists, insurer on file drives the policy bank (UHID is authoritative for this mock). */
@@ -38,11 +42,26 @@ export async function GET(request: Request) {
 
   const patients = [...getAllMockEhrPatients()];
 
+  const asOfDate = asOfParam || new Date().toISOString().slice(0, 10);
+  const diagnosisForPolicy = diagnosisParam || (chart?.diagnoses[0] ?? "").trim() || "Admission diagnosis pending";
+  const procedureForPolicy = procedureParam || "Inpatient medical management";
+
+  const policyInsights = chart
+    ? buildPolicyRunInsights(policyBank, insurerUsed, diagnosisForPolicy, procedureForPolicy, chart, asOfDate)
+    : {
+        clauses: [],
+        compilingPreview: [],
+        priorAuthClauses: [],
+        priorAuthCompilingPreview: [],
+      };
+
   return NextResponse.json({
     chart,
     policyBank,
     insurerUsed,
     patients,
+    policyInsights,
+    policyContextUsed: { diagnosis: diagnosisForPolicy, plannedProcedure: procedureForPolicy, asOfDate },
     source: "mock-ehr+policy-databank",
   });
 }

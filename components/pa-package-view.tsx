@@ -43,6 +43,12 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
           <p className="sm:col-span-2">
             <span className="text-slate-500">Status:</span> <span className="font-medium text-slate-900">{d.status}</span>
           </p>
+          {d.treatingPhysicianName ? (
+            <p className="sm:col-span-2">
+              <span className="text-slate-500">Treating physician (chart):</span>{" "}
+              <span className="font-medium text-slate-900">{d.treatingPhysicianName}</span>
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -104,9 +110,20 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
       <Section title="8. Attachments checklist (typical insurer / TPA requirements)">
         <ul className="divide-y divide-slate-100">
           {d.attachmentsChecklist.map((a) => (
-            <li key={a.label} className="flex items-center justify-between py-2 text-sm">
-              <span className="text-slate-800">{a.label}</span>
-              <span className={a.included ? "text-emerald-700" : "text-amber-700"}>{a.included ? "Included" : "Pending"}</span>
+            <li key={a.label} className="py-2 text-sm">
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-slate-800">{a.label}</span>
+                <span className={a.included ? "text-emerald-700" : "text-amber-700"}>{a.included ? "Included" : "Pending"}</span>
+              </div>
+              {a.files.length > 0 ? (
+                <ul className="mt-1 space-y-1 text-xs text-slate-600">
+                  {a.files.map((f) => (
+                    <li key={`${a.label}-${f.name}-${f.uploadedAt}`}>
+                      {f.name} · {(f.sizeBytes / 1024).toFixed(1)} KB · {new Date(f.uploadedAt).toLocaleString("en-IN")}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </li>
           ))}
         </ul>

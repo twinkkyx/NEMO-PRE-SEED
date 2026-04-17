@@ -1,4 +1,5 @@
-import { CORE_EHR_PATIENTS } from "@/lib/mock-ehr/core-patients";
+import { augmentChartDepth } from "@/lib/mock-ehr/augment-chart-depth";
+import { MOCK_EHR_AUTHORING_FIXTURES } from "@/lib/mock-ehr/core-patients";
 import { makeGeneratedEhrPatients } from "@/lib/mock-ehr/generated-patients";
 import {
   getAllEhrOverridePatients,
@@ -6,30 +7,43 @@ import {
 } from "@/lib/mock-data-runtime-overrides";
 import type { EhrPatient } from "@/lib/mock-ehr/types";
 
-const records: EhrPatient[] = [...CORE_EHR_PATIENTS, ...makeGeneratedEhrPatients()];
+/** One flat catalog: hand-authored + procedural fixtures, ordered fairly (no “core first”). */
+function sortEhrPatientsFair(patients: readonly EhrPatient[]): EhrPatient[] {
+  return [...patients].sort((a, b) => {
+    const byName = a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+    if (byName !== 0) return byName;
+    return a.uhid.localeCompare(b.uhid, "en");
+  });
+}
 
-const byUhid = new Map(records.map((p) => [p.uhid.toUpperCase(), p]));
-const byMrn = new Map(records.map((p) => [p.mrn.toUpperCase(), p]));
+const rawRecords: EhrPatient[] = sortEhrPatientsFair([
+  ...MOCK_EHR_AUTHORING_FIXTURES,
+  ...makeGeneratedEhrPatients(),
+]);
+
+const rawByUhid = new Map(rawRecords.map((p) => [p.uhid.toUpperCase(), p]));
+const rawByMrn = new Map(rawRecords.map((p) => [p.mrn.toUpperCase(), p]));
 
 export function getAllMockEhrPatients(): readonly EhrPatient[] {
   const merged = new Map<string, EhrPatient>();
-  for (const p of records) {
+  for (const p of rawRecords) {
     merged.set(p.uhid.toUpperCase(), p);
   }
   for (const p of getAllEhrOverridePatients()) {
     merged.set(p.uhid.toUpperCase(), p);
   }
-  return Array.from(merged.values());
+  return sortEhrPatientsFair(Array.from(merged.values())).map((p) => augmentChartDepth(p));
 }
 
 export function listMockEhrIndex(): { uhid: string; mrn: string; name: string }[] {
-  return records.map((p) => ({ uhid: p.uhid, mrn: p.mrn, name: p.name }));
+  return rawRecords.map((p) => ({ uhid: p.uhid, mrn: p.mrn, name: p.name }));
 }
 
 export function getEhrPatient(lookup: string): EhrPatient | null {
   const k = lookup.trim().toUpperCase();
   if (!k) return null;
   const runtime = getEhrPatientOverride(lookup);
-  if (runtime) return runtime;
-  return byUhid.get(k) ?? byMrn.get(k) ?? null;
+  if (runtime) return augmentChartDepth(runtime);
+  const base = rawByUhid.get(k) ?? rawByMrn.get(k);
+  return base ? augmentChartDepth(base) : null;
 }

@@ -10,22 +10,33 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-slate-50">
+    <div className="flex min-h-[100dvh] flex-col">
       <MockPersistBootstrap />
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <div className="flex flex-wrap items-center gap-6">
-            <Link href="/dashboard" className="text-sm font-semibold tracking-tight text-slate-900">
-              NeMo
-              <span className="ml-2 font-normal text-slate-500">TPA — prior auth (demo)</span>
+      <header className="relative sticky top-0 z-40 border-b border-slate-200/80 bg-white/85 shadow-sm shadow-slate-200/30 backdrop-blur-md">
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-violet-400/35 to-transparent"
+          aria-hidden
+        />
+        <div className="relative mx-auto flex h-[3.25rem] max-w-7xl items-center justify-between px-4 sm:px-6">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+            <Link
+              href="/dashboard"
+              className="group flex items-baseline gap-2 text-sm font-semibold tracking-tight text-slate-900"
+            >
+              <span className="bg-gradient-to-r from-violet-700 via-violet-600 to-indigo-600 bg-clip-text text-transparent">
+                NeMo
+              </span>
+              <span className="hidden font-normal text-slate-500 sm:inline">
+                {user.role === "doctor" ? "Treating physician — PA approvals (demo)" : "TPA — prior auth (demo)"}
+              </span>
             </Link>
             <Link
               href="/reference"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs font-medium text-violet-700 hover:text-violet-900"
+              className="rounded-full border border-violet-200/80 bg-violet-50/80 px-3 py-1 text-xs font-medium text-violet-800 transition-colors hover:border-violet-300 hover:bg-violet-100/90"
             >
-              Reference data (EHR & policies)
+              Reference · EHR & policies
             </Link>
           </div>
           <div className="flex items-center gap-3 text-right">
@@ -38,7 +49,7 @@ export function AppShell({
             <form action="/api/auth/logout" method="POST">
               <button
                 type="submit"
-                className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                className="rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
               >
                 Sign out
               </button>
@@ -46,7 +57,7 @@ export function AppShell({
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">{children}</main>
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">{children}</main>
     </div>
   );
 }

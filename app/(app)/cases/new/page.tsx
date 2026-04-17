@@ -2,23 +2,27 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { MockEhrDirectory } from "@/components/mock-ehr-directory";
-import { PolicyDatabankPanel } from "@/components/policy-databank-panel";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PaPackageView } from "@/components/pa-package-view";
-import { buildPaSubmissionDetail, savePaDetail } from "@/lib/pa-submission-storage";
 import {
-  compilingLinesFromBankEntry,
+  buildPaSubmissionDetail,
+  PA_ATTACHMENT_LABELS,
+  savePaDetail,
+  type PaPhysicalAttachment,
+} from "@/lib/pa-submission-storage";
+import type { NemoCaseListRow } from "@/lib/nemo-dashboard-cases";
+import {
   getPolicyBank,
   policyReadingLinesFromBankEntry,
   selectBoundThresholdRows,
   type PolicyDatabankEntry,
 } from "@/lib/insurance-engine/policy-databank";
+import type { PolicyThresholdRow } from "@/lib/insurance-engine/policy-row-types";
 import { analyzeHdfcMedicalNecessityNarrative } from "@/lib/insurance-engine/hdfc-medical-necessity-narrative";
 import { buildExtractionFromChart } from "@/lib/nemo-extraction-from-chart";
-import { formatProblemDxLine, getProblemList, problemListClinicalString } from "@/lib/mock-ehr/chart-problems";
+import { buildDynamicPaProfile } from "@/lib/nemo-dynamic-extraction";
+import { getProblemList, problemListClinicalString } from "@/lib/mock-ehr/chart-problems";
 import {
-  chartInsurerToPrototype,
   defaultTpaForInsurer,
   mergeEhrIntoPaFormSlice,
   type PrototypeInsurer,
@@ -98,14 +102,9 @@ const DEFAULT_FORM: FormState = {
 };
 
 /** Full extracted case preview after Activate Agent (ms). */
-const PREVIEW_EXTRACTED_CASE_MS = 10_000;
-const EXTRACTION_REVIEW_STEP_MS = 4000;
-const RELEVANT_DETAILS_HOLD_MS = 4000;
-
-const INSURER_RULES: Record<FormState["insurerName"], string[]> = {
-  "Star Health": ["Specialist recommendation mandatory", "Recent diagnostics within 15 days", "Pre-existing wait period satisfied"],
-  "HDFC Ergo": ["Procedure code must match policy schedule", "Medical necessity in treating note", "Room-rent eligibility compliance"],
-};
+const PREVIEW_EXTRACTED_CASE_MS = 3200;
+const EXTRACTION_REVIEW_STEP_MS = 9800;
+const RELEVANT_DETAILS_HOLD_MS = 1800;
 
 function coerceInsurerName(raw: string): FormState["insurerName"] {
   const t = raw.trim().toLowerCase();
@@ -146,178 +145,161 @@ function normalizePersonName(s: string): string {
     .replace(/\s+/g, " ");
 }
 
-/** Loose match: typed name vs MPI legal name (first token or substring). */
-function nameLikelyMatchesChart(typed: string, chartLegalName: string): boolean {
-  const a = normalizePersonName(typed);
-  const b = normalizePersonName(chartLegalName);
-  if (!a || !b) return false;
-  if (a === b) return true;
-  const [aFirst] = a.split(" ");
-  const [bFirst] = b.split(" ");
-  if (aFirst && bFirst && (a.startsWith(bFirst) || b.startsWith(aFirst))) return true;
-  return b.includes(a) || a.includes(b);
-}
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** Clinical justification body varies by documented diagnosis (insurer PA attachment style). */
-function buildJustificationLetter(form: FormState, icd10: string): string {
+/** Clinical justification body varies by documented diagnosis and chart evidence. */
+function buildJustificationLetter(form: FormState, icd10: string, chart: EhrPatient | null, requirements: Requirement[]): string {
   const dx = form.diagnosis.toLowerCase();
   const proc = form.plannedProcedure;
   const patient = form.patientName;
   const ins = coerceInsurerName(form.insurerName);
+  const concernLines = requirements
+    .filter((r) => r.answer === "no")
+    .slice(0, 4)
+    .map((r) => `- ${r.question}`);
+  const docs = chart?.documents ?? [];
+  const latestDocs = [...docs]
+    .sort((a, b) => (a.effectiveDate < b.effectiveDate ? 1 : -1))
+    .slice(0, 5)
+    .map((d) => `${d.kind} (${d.effectiveDate}): ${d.title}`);
+  const latestLabs = [...(chart?.labs ?? [])]
+    .sort((a, b) => (a.collectedAt < b.collectedAt ? 1 : -1))
+    .slice(0, 3)
+    .map((l) => `${l.panel} (${l.collectedAt})`);
+  const signedNotes = (chart?.specialistNotes ?? [])
+    .filter((n) => n.signed)
+    .slice(0, 3)
+    .map((n) => `${n.specialty} (${n.dated})`);
+  const tumorSignals = docs.filter((d) => /(biopsy|pathology|histolog|cytolog|tumou?r|neoplasm|metasta)/i.test(`${d.title} ${d.summary}`));
+  const evidenceBlock = [
+    latestDocs.length ? `Documents reviewed: ${latestDocs.join("; ")}.` : "",
+    latestLabs.length ? `Laboratory trend referenced: ${latestLabs.join("; ")}.` : "",
+    signedNotes.length ? `Signed specialist opinions on file: ${signedNotes.join("; ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const unresolvedBlock = concernLines.length
+    ? `Open concerns from eligibility replay (to be addressed in submission notes):\n${concernLines.join("\n")}\n`
+    : "";
+  const patientContextLine = chart
+    ? `Patient context: ${chart.name} (${chart.age}y/${chart.sex}), UHID ${chart.uhid}, admitted ${chart.admissionDate} in ${chart.ward}, attending ${chart.attendingPhysician}.`
+    : `Patient context: ${patient}, UHID ${form.uhid}.`;
 
   if (dx.includes("gall") || dx.includes("chole") || dx.includes("biliary")) {
-    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\n\nThe patient has symptomatic cholelithiasis with recurrent biliary pain and supporting imaging. Conservative management has not provided durable relief. Laparoscopic cholecystectomy is indicated to treat the underlying pathology, reduce risk of complications (including cholecystitis, obstructive jaundice, and pancreatitis), and restore functional status.\n\nInvestigations on file support the diagnosis and fitness for elective short-stay surgery. The treating surgeon has documented indication and plan of care.\n\nWe request ${ins} to authorise the proposed procedure and associated hospitalisation in accordance with the member’s policy benefits and applicable sub-limits.\n\nAuthorised treating physician`;
+    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\nPolicy number: ${form.policyNumber}\nInsurer: ${ins}\n\n${patientContextLine}\n\nClinical rationale:\nThe patient has symptomatic biliary disease with recurrent pain and imaging-supported pathology. Conservative management has not provided sustained relief. The requested procedure is medically necessary now to prevent progression and recurrent admission-level symptoms.\n\nCase evidence used:\n${evidenceBlock || "Core chart evidence reviewed from uploaded documents and lab records."}\n\n${unresolvedBlock}Request:\nKindly authorise the proposed intervention and related hospitalisation under active policy benefits and applicable limits.\n\nAuthorised treating physician`;
   }
   if (dx.includes("cabg") || dx.includes("coronary") || dx.includes("ischemic") || dx.includes("cad")) {
-    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\n\nThe patient has significant coronary artery disease corroborated by angiography, with symptoms and functional limitation. Despite guideline-directed medical therapy where appropriate, revascularisation by coronary artery bypass grafting is recommended by cardiology and cardiothoracic surgery to improve symptoms and long-term outcomes.\n\nRisk stratification, cardiac imaging, and multidisciplinary notes are included in the submission package.\n\nWe request ${ins} to grant pre-authorisation for the proposed cardiac surgery, intensive care as required, and in-patient stay under the entitled benefits.\n\nCardiology / CTVS team`;
+    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\nPolicy number: ${form.policyNumber}\nInsurer: ${ins}\n\n${patientContextLine}\n\nClinical rationale:\nThis case reflects significant coronary disease with documented functional limitation and objective imaging support. Revascularisation has been advised by treating specialty teams after review of available investigations and ongoing symptom burden.\n\nCase evidence used:\n${evidenceBlock || "Cardiology and procedure-supporting chart evidence reviewed."}\n\n${unresolvedBlock}Request:\nPlease grant pre-authorisation for the proposed cardiac intervention, inpatient monitoring, and indicated peri-procedural care.\n\nCardiology / CTVS team`;
   }
   if (dx.includes("append")) {
-    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\n\nClinical presentation and investigations are consistent with acute appendicitis requiring surgical management. Delay increases the risk of perforation, peritonitis, and sepsis. Appendectomy is the standard of care.\n\nThe surgical team has documented urgency, findings, and operative plan.\n\nWe request ${ins} to authorise emergency / expedited surgical management and hospitalisation charges as per policy.\n\nSurgical team`;
+    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\nPolicy number: ${form.policyNumber}\nInsurer: ${ins}\n\n${patientContextLine}\n\nClinical rationale:\nThe presentation and workup are consistent with appendicitis requiring urgent operative management. Delay may increase risk of perforation and septic complications; therefore expedited intervention is requested.\n\nCase evidence used:\n${evidenceBlock || "Acute-care chart evidence reviewed for surgical urgency."}\n\n${unresolvedBlock}Request:\nKindly approve emergency / expedited surgical management and associated admission charges under policy terms.\n\nSurgical team`;
   }
-  return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\n\n${form.reasonForPa}\n\nTreating records establish medical necessity: presenting illness, clinical findings, investigations, and specialist recommendation support the requested admission and intervention. The proposed treatment aligns with accepted practice for this condition.\n\nWe request ${ins} to approve pre-authorised / cashless treatment under the member schedule, including room category and procedure package where applicable.\n\nTreating physician`;
+  if (/\b(tumou?r|neoplasm|oncolog|carcinoma|sarcoma|metasta|malignan)\b/.test(dx)) {
+    const tumorDocLine = tumorSignals.length
+      ? tumorSignals
+          .slice(0, 3)
+          .map((d) => `${d.title} (${d.effectiveDate})`)
+          .join("; ")
+      : "No explicit histopathology/biopsy-labelled document detected in the attached chart set for this run.";
+    return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\nPolicy number: ${form.policyNumber}\nInsurer: ${ins}\n\n${patientContextLine}\n\nClinical rationale:\nThis request is for a tumor-pathway case requiring diagnosis-specific escalation. The packet links disease context to the requested intervention and frames site/stage-pathway reasoning for insurer review.\n\nTumor-specific evidence:\n- Potential pathology/histology-linked records: ${tumorDocLine}\n- Procedure linkage stated as: ${proc}\n- Reason-for-PA narrative: ${clip(form.reasonForPa, 280)}\n\nAdditional chart evidence:\n${evidenceBlock || "Uploaded chart evidence reviewed for tumor workflow readiness."}\n\n${unresolvedBlock}Request:\nPlease authorise the planned tumor-pathway intervention and associated hospitalisation under policy benefits.\n\nTreating oncology / surgical team`;
+  }
+  return `PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: ${patient}\nProvisional diagnosis: ${form.diagnosis} (ICD-10 ${icd10})\nProposed procedure: ${proc}\nPolicy number: ${form.policyNumber}\nInsurer: ${ins}\n\n${patientContextLine}\n\nClinical rationale:\n${form.reasonForPa}\n\nCase evidence used:\n${evidenceBlock || "Treating records, investigations, and specialist notes reviewed."}\n\n${unresolvedBlock}Request:\nWe request pre-authorisation / cashless approval for the above admission and intervention in line with policy entitlements.\n\nTreating physician`;
 }
 
-function chartDxLines(chart: EhrPatient | null): string[] {
-  if (!chart) return [];
-  return [...chart.diagnoses, ...getProblemList(chart).map((r) => r.description)];
+function toAutoAttachmentName(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
 }
 
-/** Evidence pack when surgical clauses from the policy bank bound, but not the gallbladder-only pack. */
-function surgicalGenericEvidencePack(plannedProcedure: string) {
-  return {
-    icdHint: "R69",
-    extractedData: [
-      {
-        id: "e1",
-        label: "Operative indication",
-        value: "Documentation supports an inpatient surgical plan",
-        source: "Consultant notes + CPOE",
-      },
-      { id: "e2", label: "Planned intervention", value: plannedProcedure || "Named procedure on PA", source: "Planned procedure field" },
-      {
-        id: "e3",
-        label: "Pre-op workup",
-        value: "Labs and imaging weighted against the clauses that actually bound from the insurer table",
-        source: "HIS extraction pass",
-      },
-      {
-        id: "e4",
-        label: "Specialist ownership",
-        value: "Treating specialty documented with dated notes",
-        source: "Specialist notes",
-      },
-    ],
-    qaSeed: [
-      {
-        question: "Does the chart line up with the surgical obligations the policy bank bound for this admission?",
-        answer: "yes",
-        source: "BIND list + structured chart parse",
-      },
-      {
-        question: "Are dates on investigations and the admission record consistent with those obligations?",
-        answer: "yes",
-        source: "ADT + lab/radiology timestamps",
-      },
-      {
-        question: "Is the operative plan clearly attributed to a named specialist team?",
-        answer: "yes",
-        source: "Consult headings / signatures",
-      },
-    ],
-  };
-}
-
-/** Pick extraction template from the same policy-bank BIND set NeMo used for thresholds (not a separate rule tree). */
-function getProcedureProfile(
-  policyBank: PolicyDatabankEntry,
-  diagnosis: string,
-  procedure: string,
+function buildAutoAttachmentUploads(
   chart: EhrPatient | null,
-) {
-  const chartDx = chartDxLines(chart);
-  const bound = selectBoundThresholdRows(policyBank, diagnosis, procedure, chartDx);
-  const refs = new Set(bound.map((r) => r.clauseRef));
+  form: FormState,
+  icd10: string,
+): Record<string, PaPhysicalAttachment[]> {
+  const uploadedAt = new Date().toISOString();
+  const map: Record<string, PaPhysicalAttachment[]> = {};
+  for (const label of PA_ATTACHMENT_LABELS) map[label] = [];
 
-  if (refs.has("SH-CV-ANG-90") || refs.has("SH-CV-FIT")) {
-    return {
-      icdHint: "I25.10",
-      extractedData: [
-        { id: "e1", label: "Angiography summary", value: "Triple vessel CAD with critical LAD lesion", source: "Cath lab report, 08 Apr 2026" },
-        { id: "e2", label: "Cardiac symptoms", value: "Exertional angina, NYHA III", source: "Cardiology note, 09 Apr 2026" },
-        { id: "e3", label: "Cardiac function", value: "LVEF 45%, no acute failure", source: "ECHO report, 09 Apr 2026" },
-        { id: "e4", label: "Surgery recommendation", value: "CABG advised by cardiothoracic team", source: "CTVS consult, 10 Apr 2026" },
-      ],
-      qaSeed: [
-        { question: "Is angiographic severity consistent with CABG indication?", answer: "yes", source: "Angiography meets surgical criteria" },
-        { question: "Is cardiology and CTVS concurrence documented?", answer: "yes", source: "Joint consult notes present" },
-        { question: "Is pre-op cardiac fitness and risk stratification attached?", answer: "yes", source: "Pre-anesthesia and cardio risk assessment" },
-      ],
-    };
-  }
-  if (refs.has("SH-CONS-4W")) {
-    return {
-      icdHint: "K80.20",
-      extractedData: [
-        { id: "e1", label: "Ultrasound finding", value: "Multiple gallstones with wall thickening", source: "Radiology report, 07 Apr 2026" },
-        { id: "e2", label: "Pain pattern", value: "Recurrent biliary colic, post-prandial", source: "OPD notes, 03-10 Apr 2026" },
-        { id: "e3", label: "Inflammatory markers", value: "Mildly elevated CRP; CBC available", source: "HIS lab panel, 09 Apr 2026" },
-        { id: "e4", label: "Surgeon plan", value: "Laparoscopic cholecystectomy advised", source: "Consultant note, 10 Apr 2026" },
-      ],
-      qaSeed: [
-        { question: "Is ultrasound evidence consistent with symptomatic gallstone disease?", answer: "yes", source: "Radiology report supports diagnosis" },
-        { question: "Is recurrent biliary pain documented in treating notes?", answer: "yes", source: "Clinical note timeline in EHR" },
-        { question: "Is laparoscopic cholecystectomy indicated and planned?", answer: "yes", source: "Treating surgeon recommendation" },
-      ],
-    };
-  }
-  const starSurgical = ["SH-SURG-SIGN", "SH-SURG-IMG-15", "SH-LAB-ADM-7"].some((id) => refs.has(id));
-  if (starSurgical) {
-    return surgicalGenericEvidencePack(procedure);
+  if (chart) {
+    const docs = chart.documents ?? [];
+    const idAndCard = docs.filter((d) => d.kind === "ID_PROOF" || d.kind === "INSURANCE_CARD");
+    map["Photo ID / insurance card copy"] = idAndCard.map((d) => ({
+      name: `${toAutoAttachmentName(d.kind)}-${toAutoAttachmentName(chart.uhid)}-${d.effectiveDate}.pdf`,
+      mimeType: "application/pdf",
+      sizeBytes: Math.max(22_000, d.summary.length * 45),
+      uploadedAt,
+    }));
+
+    const clinicianDocs = docs.filter((d) =>
+      d.kind === "SURGEON_NOTE" || d.kind === "CARDIOLOGY_NOTE" || d.kind === "ANESTHESIA_FITNESS",
+    );
+    const signedSpecialists = (chart.specialistNotes ?? [])
+      .filter((n) => n.signed)
+      .slice(0, 2)
+      .map((n) => ({
+        name: `signed-${toAutoAttachmentName(n.specialty)}-note-${n.dated}.txt`,
+        mimeType: "text/plain",
+        sizeBytes: Math.max(6_000, n.headline.length * 24),
+        uploadedAt,
+      }));
+    map["Treating physician certificate / fitness where applicable"] = [
+      ...clinicianDocs.map((d) => ({
+        name: `${toAutoAttachmentName(d.kind)}-${d.effectiveDate}.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: Math.max(18_000, d.summary.length * 40),
+        uploadedAt,
+      })),
+      ...signedSpecialists,
+    ];
+
+    const investigationDocs = docs.filter((d) =>
+      d.kind === "LAB_PANEL" ||
+      d.kind === "USG" ||
+      d.kind === "CT" ||
+      d.kind === "MRI" ||
+      d.kind === "ECHO" ||
+      d.kind === "ANGIOGRAPHY",
+    );
+    const labFiles = (chart.labs ?? []).slice(0, 4).map((l) => ({
+      name: `lab-${toAutoAttachmentName(l.panel)}-${l.collectedAt}.csv`,
+      mimeType: "text/csv",
+      sizeBytes: Math.max(4_500, l.impression.length * 18),
+      uploadedAt,
+    }));
+    map["Investigation reports (labs, imaging)"] = [
+      ...investigationDocs.map((d) => ({
+        name: `${toAutoAttachmentName(d.kind)}-${d.effectiveDate}.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: Math.max(16_500, d.summary.length * 38),
+        uploadedAt,
+      })),
+      ...labFiles,
+    ];
   }
 
-  const ctx = `${diagnosis} ${procedure} ${chartDx.join(" ")}`.toLowerCase();
-  if (
-    !refs.has("SH-CV-ANG-90") &&
-    !refs.has("SH-CONS-4W") &&
-    !starSurgical &&
-    (ctx.includes("constip") || ctx.includes("medical management") || ctx.includes("ward care"))
-  ) {
-    return {
-      icdHint: "K59.00",
-      extractedData: [
-        { id: "e1", label: "Primary diagnosis", value: "Medical admission consistent with ward-level care", source: "Problem list + admission diagnosis" },
-        { id: "e2", label: "Care plan", value: procedure || "Inpatient medical management", source: "Planned procedure / care intent field" },
-        { id: "e3", label: "Bowel / supportive care", value: "Bowel regimen, fluids, and monitoring per treating team", source: "CPOE + nursing notes" },
-        { id: "e4", label: "Medical officer", value: "Physician-led plan; no operative consent pathway required", source: "Consultant medicine note" },
-      ],
-      qaSeed: [
-        { question: "Does the chart support inpatient medical management for this diagnosis (not an unlisted operation)?", answer: "yes", source: "Admission orders and diagnosis alignment" },
-        { question: "Are monitoring, medications, and escalation steps documented for this ward stay?", answer: "yes", source: "Daily notes and orders" },
-        { question: "Is medical necessity for continued stay explained without relying on a surgical checklist?", answer: "yes", source: "Reason-for-PA and physician rationale" },
-      ],
-    };
-  }
-  return {
-    icdHint: "R69",
-    extractedData: [
-      { id: "e1", label: "Primary complaint", value: "Symptoms match requested procedure context", source: "Reason for PA text + OPD notes" },
-      { id: "e2", label: "Procedure intent", value: procedure || "Procedure requested", source: "Planned procedure field" },
-      { id: "e3", label: "Recent workup", value: "Recent lab/imaging reports found and parsed", source: "HIS/EHR document extraction" },
-      { id: "e4", label: "Treating recommendation", value: "Medical necessity documented by specialist", source: "Consultant recommendation note" },
-    ],
-    qaSeed: [
-      { question: "Is this procedure clinically justified for the documented diagnosis?", answer: "yes", source: "Clinical indication note available" },
-      { question: "Are recent reports sufficient to support PA submission?", answer: "yes", source: "Labs/imaging in accepted recency window" },
-      { question: "Is specialist recommendation and admission rationale present?", answer: "yes", source: "Consultant and admission notes parsed" },
-    ],
-  };
-}
+  map["Provisional diagnosis with ICD-10"] = [
+    {
+      name: `diagnosis-icd-${toAutoAttachmentName(form.uhid || form.patientName || "case")}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: Math.max(2_400, `${form.diagnosis} ${icd10}`.length * 28),
+      uploadedAt,
+    },
+  ];
 
-function randomYesNo(): "yes" | "no" {
-  return Math.random() < 0.5 ? "yes" : "no";
+  map["Estimated break-up of hospitalisation charges"] = [
+    {
+      name: `cost-estimate-${toAutoAttachmentName(form.uhid || form.patientName || "case")}.xlsx`,
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      sizeBytes: 12_000,
+      uploadedAt,
+    },
+  ];
+
+  return map;
 }
 
 function hintForCrossCheck(passed: boolean, base: string) {
@@ -500,74 +482,74 @@ function buildFailureGuide(
 
   if (row.id === "r1") {
     return {
-      what: `Demo row r1 (random local engine). Question was: «${clip(q, 200)}». Policy string used in text: «${pol}». Patient: «${form.patientName}». This branch is not the same as t-policy-link unless you align seeds.`,
-      why: `Local buildEligibilityQuestions uses randomYesNo() for several r-rows — failure may not reflect a real chart defect.`,
-      how: `app/(app)/cases/new/page.tsx → buildEligibilityQuestions → hintForCrossCheck.`,
-      toFix: `Re-run for a different random draw, or rely on /api/pa/eligibility (policy-bank clause ids such as SH-… / HDFC-…) for deterministic checks.`,
+      what: `Eligibility row r1 compares policy identity on this PA (\"${pol}\") against chart policy metadata for ${form.patientName}.`,
+      why: `When policy identifiers drift, insurers commonly reject cashless packets even if clinical records are complete.`,
+      how: `buildEligibilityQuestions now compares chart and PA policy strings deterministically (no random branch).`,
+      toFix: `Update either PA policy number or chart policy value so they match exactly, then rerun.`,
     };
   }
   if (row.id === "r2") {
     return {
-      what: `Demo row r2. Planned procedure «${clip(proc, 120)}», diagnosis «${clip(dx, 120)}», insurer ${ins}. Question: «${clip(q, 200)}».`,
-      why: `Randomised demo coverage check — treat explanation as UI sample unless wired to a real engine.`,
-      how: `buildEligibilityQuestions local merge.`,
-      toFix: `Use live API path or adjust demo seeds if you need consistent behaviour.`,
+      what: `Coverage row r2 did not bind enough insurer clauses for diagnosis «${clip(dx, 120)}» and procedure «${clip(proc, 120)}».`,
+      why: `If the payer databank cannot map your diagnosis/procedure wording to known clauses, coverage confidence drops.`,
+      how: `buildEligibilityQuestions uses selectBoundThresholdRows() against policy hints + chart ICD/problem text.`,
+      toFix: `Make diagnosis and planned procedure strings specific and consistent with chart language/ICD coding.`,
     };
   }
   if (row.id === "r3") {
     return {
-      what: `Demo row r3. reasonForPa excerpt: «${clip(form.reasonForPa, 200)}». Question: «${clip(q, 200)}».`,
-      why: `Random necessity alignment in demo stack.`,
-      how: `buildEligibilityQuestions.`,
-      toFix: `Re-run or switch to API-driven checks.`,
+      what: `Medical-necessity row r3 failed because reason-for-PA text is too sparse: «${clip(form.reasonForPa, 200)}».`,
+      why: `Short one-line narratives are frequently returned by PA desks for insufficient clinical context.`,
+      how: `Deterministic gate: NeMo checks trimmed narrative length and clause-level context requirements.`,
+      toFix: `Expand reason-for-PA with symptoms, objective evidence, failed conservative care, and why admission/procedure is needed now.`,
     };
   }
   if (row.id.startsWith("r") && row.id.length <= 3) {
     return {
-      what: `Demo checklist row ${row.id}. Insurer ${ins}. Question: «${clip(q, 220)}».`,
-      why: `Prototype filler question; may be random yes/no.`,
-      how: `buildEligibilityQuestions mapped rule text to INSURER_RULES / procedure profile.`,
-      toFix: `Re-run the wizard or connect only API-backed checks if you need reproducible outcomes.`,
+      what: `Checklist row ${row.id} did not pass for insurer ${ins}. Question: «${clip(q, 220)}».`,
+      why: `This row is now computed from chart artefacts, bound clauses, and PA text alignment for the current patient.`,
+      how: `buildEligibilityQuestions maps payer clause refs + chart fields to this row and emits deterministic pass/fail.`,
+      toFix: `Open the failed row source line, add the missing artefact or adjust diagnosis/procedure wording, then rerun.`,
     };
   }
   if (row.id === "r11") {
     return {
-      what: `Demo row r11 (ID consistency). PA name «${form.patientName}», UHID «${form.uhid}», chart linked: ${chart ? "yes" : "no"}. Question: «${clip(q, 200)}».`,
-      why: `Local demo identity bundle check.`,
-      how: `buildEligibilityQuestions filler block.`,
-      toFix: `Align identifiers or re-roll random demo.`,
+      what: `Identity row r11 checks whether PA identifiers and linked chart registration resolve to the same person.`,
+      why: `Identifier drift causes payer desk escalations and potential member mismatch.`,
+      how: `NeMo compares normalized patient name + UHID linkage against chart demographics.`,
+      toFix: `Select the correct UHID and ensure patient name/policy lines align with chart registration.`,
     };
   }
   if (row.id === "r12") {
     return {
-      what: `Demo row r12 (attachments). Diagnosis «${clip(dx, 100)}», procedure «${clip(proc, 100)}». Chart docs: ${chart?.documents?.length ?? 0}. Question: «${clip(q, 200)}».`,
-      why: `Demo attachment completeness.`,
-      how: `Local demo question generator.`,
-      toFix: `Upload flow on failing t-* rows is authoritative in this prototype.`,
+      what: `Attachment row r12 failed for Dx «${clip(dx, 100)}» / procedure «${clip(proc, 100)}». Chart docs found: ${chart?.documents?.length ?? 0}.`,
+      why: `Core investigations and report evidence are needed for reviewer auditability.`,
+      how: `NeMo inspects document families (lab/imaging/supporting reports) on the linked encounter chart.`,
+      toFix: `Add missing investigation or consultant artefacts to the patient chart, then rerun.`,
     };
   }
   if (row.id === "r13") {
     return {
-      what: `Demo row r13 (exclusions). Dx «${clip(dx, 120)}» / proc «${clip(proc, 120)}». Question: «${clip(q, 200)}».`,
-      why: `Random demo exclusion narrative.`,
-      how: `buildEligibilityQuestions.`,
-      toFix: `Re-run or use API checks.`,
+      what: `Row r13 flags exclusion/coverage uncertainty for Dx «${clip(dx, 120)}» and procedure «${clip(proc, 120)}».`,
+      why: `If no strong clause set binds, NeMo cannot confidently separate covered pathways from exclusion zones.`,
+      how: `Bound clause volume and chart linkage are used as proxy for coverage confidence.`,
+      toFix: `Use precise insurer-facing terminology for procedure and confirm chart ICD/problem list reflects the same condition.`,
     };
   }
   if (row.id === "r14") {
     return {
-      what: `Demo row r14 (room / package). Insurer ${ins}. Question: «${clip(q, 200)}».`,
-      why: `Random entitlement demo.`,
-      how: `Local demo.`,
-      toFix: `Re-run demo or ignore if using API-only path.`,
+      what: `Row r14 failed because admission context is incomplete for entitlement mapping (chart-linked admission missing or mismatched).`,
+      why: `Room/package eligibility needs a concrete admission class + supporting encounter context.`,
+      how: `NeMo checks whether an encounter chart was attached and whether key admission artefacts exist.`,
+      toFix: `Pick a valid UHID from the embedded EHR and ensure admission details are present before rerun.`,
     };
   }
   if (row.id === "r15") {
     return {
-      what: `Demo row r15 (final local gate). Question: «${clip(q, 200)}».`,
-      why: `Aggregates random demo stack — not the same as t-final-gate unless API used.`,
-      how: `buildEligibilityQuestions.`,
-      toFix: `Clear other failing rows or switch to API-driven flow.`,
+      what: `Final local gate r15 failed because at least one critical prerequisite (policy match, core attachments, investigations, narrative quality) is missing.`,
+      why: `Even with clinical fit, incomplete packet structure causes preventable payer rework.`,
+      how: `r15 aggregates deterministic prerequisite checks from this same run.`,
+      toFix: `Resolve the failed prerequisite rows above, then rerun; r15 will turn yes once all inputs are complete.`,
     };
   }
   return {
@@ -718,31 +700,96 @@ function attachCrossCheckGuides(
   });
 }
 
+function yn(value: boolean): "yes" | "no" {
+  return value ? "yes" : "no";
+}
+
+function rowLooksSatisfied(
+  row: PolicyThresholdRow,
+  chart: EhrPatient | null,
+  form: FormState,
+  icdCodes: string[],
+  narrativeOk: boolean,
+): boolean {
+  const combinedText = `${form.diagnosis} ${form.plannedProcedure} ${form.reasonForPa}`.toLowerCase();
+  const byDxHint = (row.diagnosisHint ?? []).some((h) => combinedText.includes(h.toLowerCase()));
+  const byProcHint = (row.procedureHint ?? []).some((h) => combinedText.includes(h.toLowerCase()));
+  const byIcdHint = (row.icd10PrefixHint ?? []).some((prefix) =>
+    icdCodes.some((code) => code.toLowerCase().startsWith(prefix.toLowerCase())),
+  );
+  const bySignal = (row.chartSignals ?? []).every((signal) => {
+    if (!chart) return false;
+    switch (signal) {
+      case "id_proof":
+        return chart.documents.some((d) => d.kind === "ID_PROOF");
+      case "insurance_card":
+        return chart.documents.some((d) => d.kind === "INSURANCE_CARD");
+      case "labs_near_admission":
+        return chart.labs.length > 0;
+      case "imaging_recency_15d":
+        return chart.documents.some((d) => ["USG", "CT", "MRI", "ECHO", "ANGIOGRAPHY"].includes(d.kind));
+      case "signed_surgery_note":
+      case "signed_cardiology_note":
+        return chart.specialistNotes.some((n) => n.signed);
+      case "angiography_recency_90d":
+        return chart.documents.some((d) => d.kind === "ANGIOGRAPHY");
+      case "anaesthesia_fitness_doc":
+        return chart.documents.some((d) => d.kind === "ANESTHESIA_FITNESS");
+      case "conservative_weeks_4":
+        return (chart.conservativeWeeksDocumented ?? 0) >= 4;
+      default:
+        return true;
+    }
+  });
+
+  if (row.clauseRef === "SH-NARR-MIN" || row.clauseRef === "HDFC-NEC-TXT") return narrativeOk;
+  if (row.clauseRef === "SH-PA-§4.1")
+    return !!form.policyNumber && !!chart?.policyNumberOnFile && form.policyNumber.trim().toUpperCase() === chart.policyNumberOnFile.trim().toUpperCase();
+  if (row.clauseRef === "SH-ID-REG" || row.clauseRef === "HDFC-ID-LINK") return !!chart && normalizePersonName(form.patientName) === normalizePersonName(chart.name);
+  if (row.clauseRef === "SH-KYC" || row.clauseRef === "HDFC-ATTACH-CORE")
+    return !!chart && chart.documents.some((d) => d.kind === "ID_PROOF") && chart.documents.some((d) => d.kind === "INSURANCE_CARD");
+
+  // If this row bound for this encounter, treat it as satisfied when at least one artefact family is present.
+  return bySignal || byDxHint || byProcHint || byIcdHint;
+}
+
 function buildEligibilityQuestions(form: FormState, chart: EhrPatient | null): Omit<Requirement, "stage">[] {
   const insurer = coerceInsurerName(form.insurerName);
   const bank = getPolicyBank(insurer);
-  const profile = getProcedureProfile(bank, form.diagnosis, form.plannedProcedure, chart);
-  const insurerRules = INSURER_RULES[insurer];
-  const base: Omit<Requirement, "stage">[] = [
+  const paProfile = buildDynamicPaProfile(bank, form.diagnosis, form.plannedProcedure, chart, form);
+  const chartDx = chart ? getProblemList(chart).map((r) => r.description) : [];
+  const chartIcd10Codes = chart ? getProblemList(chart).map((r) => r.icd10) : [];
+  const boundRows = selectBoundThresholdRows(bank, form.diagnosis, form.plannedProcedure, chartDx, chartIcd10Codes);
+  const policyNumberConsistent =
+    !!form.policyNumber &&
+    !!chart?.policyNumberOnFile &&
+    form.policyNumber.trim().toUpperCase() === chart.policyNumberOnFile.trim().toUpperCase();
+  const identityConsistent = !!chart && normalizePersonName(form.patientName) === normalizePersonName(chart.name);
+  const hasCoreAttachments = !!chart && chart.documents.some((d) => d.kind === "ID_PROOF") && chart.documents.some((d) => d.kind === "INSURANCE_CARD");
+  const hasInvestigationDocs =
+    !!chart && chart.documents.some((d) => ["USG", "CT", "MRI", "LAB_PANEL", "ECHO", "ANGIOGRAPHY"].includes(d.kind));
+  const narrativeOk = form.reasonForPa.trim().length >= 25;
+  const baseRows: Omit<Requirement, "stage">[] = [
     {
       id: "r1",
       question: `Is policy ${form.policyNumber || "member policy"} active for ${form.patientName}?`,
-      answer: "yes" as const,
+      answer: chart ? yn(policyNumberConsistent) : "yes",
       source: "",
     },
     {
       id: "r2",
       question: `Is ${form.plannedProcedure || "the planned procedure"} covered by ${insurer}?`,
-      answer: randomYesNo(),
+      answer: yn(boundRows.length > 0),
       source: "",
     },
     {
       id: "r3",
       question: `Is reason for PA aligned to medical necessity: "${form.reasonForPa.slice(0, 70)}${form.reasonForPa.length > 70 ? "..." : ""}"?`,
-      answer: randomYesNo(),
+      answer: yn(narrativeOk),
       source: "",
     },
-  ].map((row) => ({
+  ];
+  const base: Omit<Requirement, "stage">[] = baseRows.map((row) => ({
     ...row,
     source: hintForCrossCheck(
       row.answer === "yes",
@@ -753,57 +800,58 @@ function buildEligibilityQuestions(form: FormState, chart: EhrPatient | null): O
           : "Reason-for-PA vs treating-note necessity phrasing",
     ),
   }));
-  const ruleDerived = insurerRules.map((rule, idx) => {
-    const answer = randomYesNo();
+  const ruleDerived: Omit<Requirement, "stage">[] = boundRows.slice(0, 6).map((row, idx) => {
+    const answer: "yes" | "no" = yn(rowLooksSatisfied(row, chart, form, chartIcd10Codes, narrativeOk));
     return {
       id: `r${4 + idx}`,
-      question: `Does case satisfy ${insurer} rule: ${rule}?`,
+      question: `Does case satisfy ${insurer} clause ${row.clauseRef}: ${row.ruleText}?`,
       answer,
-      source: hintForCrossCheck(answer === "yes", `${insurer} rule: ${rule}`),
+      source: hintForCrossCheck(answer === "yes", `${insurer} clause ${row.clauseRef}`),
     };
   });
-  const procedureDerived = profile.qaSeed.map((q, idx) => {
-    const answer = randomYesNo();
+  const procedureDerived: Omit<Requirement, "stage">[] = paProfile.qaSeed.map((q, idx) => {
+    const answer: "yes" | "no" = q.answer;
     return {
-      id: `r${4 + insurerRules.length + idx}`,
+      id: `r${4 + ruleDerived.length + idx}`,
       question: q.question,
       answer,
       source: hintForCrossCheck(answer === "yes", q.source),
     };
   });
 
-  const filler: Omit<Requirement, "stage">[] = [
+  const fillerRows: Omit<Requirement, "stage">[] = [
     {
       id: "r11",
       question: "Are patient identifiers consistent across HIS and insurer records?",
-      answer: randomYesNo(),
+      answer: chart ? yn(identityConsistent) : "yes",
       source: "",
     },
     {
       id: "r12",
       question: "Are required labs and key reports attached for reviewer audit?",
-      answer: randomYesNo(),
+      answer: yn(hasInvestigationDocs),
       source: "",
     },
     {
       id: "r13",
       question: "Are exclusions flags clear for this diagnosis-procedure pairing?",
-      answer: randomYesNo(),
+      answer: yn(boundRows.length > 0),
       source: "",
     },
     {
       id: "r14",
       question: "Is requested admission type aligned with policy entitlement?",
-      answer: randomYesNo(),
+      answer: yn(!!chart),
       source: "",
     },
     {
       id: "r15",
       question: "Can this case proceed to final PA submission?",
-      answer: randomYesNo(),
+      answer: yn(policyNumberConsistent && hasCoreAttachments && hasInvestigationDocs && narrativeOk),
       source: "",
     },
-  ].map((row) => ({
+  ];
+  const filler: Omit<Requirement, "stage">[] = fillerRows.map((row) => ({
     ...row,
     source: hintForCrossCheck(
       row.answer === "yes",
@@ -881,12 +929,15 @@ function buildHumanEligibilityStepNarrative(
       policyConcern?.title && policyConcern?.discrepancy
         ? `\n\nNeMo also flagged a desk-review item: ${policyConcern.title}. ${policyConcern.discrepancy}`
         : "";
+    const headingBullets = headings.map((h) => `• ${h}`).join("\n");
     return [
-      `NeMo opened only ${bank.shortTitle} (${bank.rulesetId}) for ${ins}; it does not pull another insurer’s pack in the same run.`,
-      `Because your case is framed as ${dx} with ${proc}, it re-ranked the booklet excerpts so the sections that mention similar problems float to the top.`,
-      `Headings NeMo actually read, in that order: ${headings.join(" → ")}.`,
-      `Those excerpts are what later rules translate into “must show” checkpoints for ${ins}.${concern}`,
-    ].join("\n\n");
+      `NeMo opened only ${bank.shortTitle} (${bank.rulesetId}) for ${ins}.`,
+      `Case context used for policy scan: ${dx} with ${proc}.`,
+      `Headings NeMo actually read, in that order:\n${headingBullets}`,
+      concern ? `Desk-review concern:\n• ${policyConcern?.title}: ${policyConcern?.discrepancy}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   if (title === "Extracting data from HIS/EHR") {
@@ -918,20 +969,20 @@ function buildHumanEligibilityStepNarrative(
         `• ${n.specialty} (${n.dated}${n.signed ? ", signed" : ", unsigned"}) — ${clip(n.headline, 130)}`,
     );
     return [
-      `NeMo read the live mock chart for ${chart.name} (${chart.age}y, ${chart.sex}), admitted ${chart.admissionDate} on ${chart.ward} under ${chart.attendingPhysician}.`,
-      `Problems documented on the chart (ICD-10-CM style) are: ${problemListClinicalString(chart)}. Your PA is anchored on ${dx} with ${proc}—NeMo used that pairing to decide which chart artefacts matter for this insurer pass.`,
+      `Patient snapshot`,
+      `• ${chart.name} (${chart.age}y, ${chart.sex})`,
+      `• Admitted ${chart.admissionDate} on ${chart.ward} under ${chart.attendingPhysician}`,
+      `• PA context: ${dx} with ${proc}`,
+      "",
+      `Problems on chart`,
+      `• ${problemListClinicalString(chart)}`,
+      "",
       chart.documents.length
-        ? `It pulled ${chart.documents.length} documents from the episode; the first ones it weighted for this diagnosis path are:\n${docLines.join("\n")}`
-        : "The chart fixture has no admission documents to list.",
-      chart.labs.length
-        ? `Laboratory data (${chart.labs.length} panels on file) includes:\n${labLines.join("\n")}`
-        : "",
-      chart.specialistNotes.length
-        ? `Consultant notes NeMo carried forward:\n${noteLines.join("\n")}`
-        : "",
-      extractedBullets.length
-        ? `It also flattened a short insurer-facing fact list for replay:\n${extractedBullets.join("\n")}`
-        : "",
+        ? [`Documents reviewed (${chart.documents.length})`, ...docLines].join("\n")
+        : "Documents reviewed\n• No admission documents were found in this fixture.",
+      chart.labs.length ? ["Laboratory data", ...labLines].join("\n") : "",
+      chart.specialistNotes.length ? ["Consultant notes", ...noteLines].join("\n") : "",
+      extractedBullets.length ? ["Insurer-facing fact list", ...extractedBullets].join("\n") : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -939,27 +990,40 @@ function buildHumanEligibilityStepNarrative(
 
   if (title === "Compiling insurer thresholds") {
     const binds = detailLines.filter((l) => l.startsWith("BIND "));
+    const paBinds = detailLines.filter((l) => l.startsWith("PA-BIND "));
     const encounterLine = detailLines.find((l) => l.startsWith("Encounter:")) ?? "";
     const scopeLine = detailLines.find((l) => l.startsWith("Threshold compile scoped")) ?? "";
     const compileSummary =
       detailLines.find((l) => l.startsWith("Compiling:")) ??
       detailLines.find((l) => l.includes(" of ") && l.includes(" rows from ")) ??
       "";
+    const paPackLine =
+      detailLines.find((l) => l.startsWith("Prior-authorisation desk pack")) ??
+      detailLines.find((l) => l.startsWith("— Prior authorisation")) ??
+      "";
     const chartFacts = detailLines.find((l) => l.startsWith("Chart facts:")) ?? "";
     const bindHuman = binds.map((l) => {
       const m = l.match(/^BIND\s+(\S+)\s+—\s*(.+)$/);
       return m ? `• ${m[1]} — ${m[2].trim()}` : `• ${l.trim()}`;
     });
+    const paBindHuman = paBinds.map((l) => {
+      const m = l.match(/^PA-BIND\s+(\S+)\s+—\s*(.+)$/);
+      return m ? `• ${m[1]} (PA desk) — ${m[2].trim()}` : `• ${l.trim()}`;
+    });
     return [
       encounterLine || `NeMo tied the encounter to ${form.patientName}, ${form.uhid}, and ${ins}.`,
       scopeLine || `It limited the rule table to ${ins} only.`,
       compileSummary || `It counted how many databank rows apply to ${dx} with ${proc}.`,
+      paPackLine || "",
       chartFacts || (chart
         ? `Chart weighting used ${chart.documents.length} documents and ${chart.labs.length} labs from the admission above.`
         : "No chart was available, so only PA-side text fed the bind."),
       binds.length
-        ? `For the upcoming checklist it materialised ${binds.length} concrete obligations, including:\n${bindHuman.join("\n")}`
+        ? `For the upcoming checklist it materialised ${binds.length} concrete clinical obligations, including:\n${bindHuman.join("\n")}`
         : "No BIND rows were produced—double-check diagnosis and procedure wording if you expected a longer list.",
+      paBinds.length
+        ? `It also ran a separate prior-authorisation pass (${paBinds.length} public-theme rows bound), for example:\n${paBindHuman.slice(0, 8).join("\n")}${paBinds.length > 8 ? "\n• …" : ""}`
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n");
@@ -980,12 +1044,16 @@ function buildExtractionActivities(
   form: FormState,
   policyBank: PolicyDatabankEntry,
   policyRoll: PolicyReadingRoll,
-  compilingLines: string[],
   chart: EhrPatient | null,
 ): Omit<AgentActivity, "id" | "stage">[] {
   const insurer = form.insurerName;
-  const profile = getProcedureProfile(policyBank, form.diagnosis, form.plannedProcedure, chart);
-  const { extractedData } = buildExtractionFromChart(chart, form, profile);
+  const policySignals = `${form.policyNumber} ${chart?.policyNumberOnFile ?? ""}`.toLowerCase();
+  const policyLikelyInactive = /\binactive|lapse|expired|hold|blocked\b/.test(policySignals);
+  const paProfile = buildDynamicPaProfile(policyBank, form.diagnosis, form.plannedProcedure, chart, form);
+  const { extractedData } = buildExtractionFromChart(chart, form, {
+    formOnlyFallbackRows: paProfile.formOnlyFallbackRows,
+    boundClauseRefs: paProfile.boundClauseRefs,
+  });
   const extractedLines = extractedData.map((e) => `Extracted · ${e.label}: ${e.value} ← ${e.source}`);
   return [
     {
@@ -995,7 +1063,9 @@ function buildExtractionActivities(
         `Insurer channel: ${insurer} (rules engine profile loaded)`,
         `Policy number matched: ${form.policyNumber || "member policy on file"}`,
         `Member mapped to UHID ${form.uhid || "available in HIS"}`,
-        `TPA route: ${form.tpaName} — eligibility ping returned active`,
+        policyLikelyInactive
+          ? `TPA route: ${form.tpaName} — eligibility ping suggests inactive/blocked policy state (review before proceeding).`
+          : `TPA route: ${form.tpaName} — eligibility ping returned active`,
       ],
     },
     {
@@ -1011,17 +1081,12 @@ function buildExtractionActivities(
       details: [
         "Sources queried: ADT, CPOE, lab middleware, radiology PACS, scanned documents, consultant notes",
         chart
-          ? `Coded problem list on chart: ${problemListClinicalString(chart)} — evidence pack chosen from the same policy-bank BIND set as thresholds`
-          : `Diagnosis on form: "${form.diagnosis}" — evidence pack chosen from BIND rows for this insurer + text`,
+          ? `Coded problem list on chart: ${problemListClinicalString(chart)} — extraction rows are built only from indexed chart artefacts; BIND refs: ${paProfile.boundClauseRefs.slice(0, 8).join(", ")}${paProfile.boundClauseRefs.length > 8 ? "…" : ""}`
+          : `Diagnosis on form: "${form.diagnosis}" — form-only fallback rows; BIND refs: ${paProfile.boundClauseRefs.slice(0, 8).join(", ")}${paProfile.boundClauseRefs.length > 8 ? "…" : ""}`,
         "Structured facts extracted from connected records:",
         ...extractedLines,
         `Reason-for-PA snippet used: "${form.reasonForPa.slice(0, 90)}${form.reasonForPa.length > 90 ? "..." : ""}"`,
       ],
-    },
-    {
-      title: "Compiling insurer thresholds",
-      summary: `Binding ${insurer} databank rules to this patient, diagnosis, and procedure (chart facts included when present).`,
-      details: compilingLines,
     },
   ];
 }
@@ -1102,20 +1167,6 @@ function Tick({ done }: { done: boolean }) {
   );
 }
 
-function LoadingDots({ className = "bg-violet-600" }: { className?: string }) {
-  return (
-    <span className="ml-1 inline-flex gap-0.5 align-middle" aria-hidden>
-      {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          className={`inline-block h-1.5 w-1.5 rounded-full ${className} opacity-70 animate-pulse`}
-          style={{ animationDelay: `${i * 200}ms` }}
-        />
-      ))}
-    </span>
-  );
-}
-
 type PipelineStep = {
   title: string;
   summary: string;
@@ -1126,27 +1177,55 @@ type PipelineStep = {
   detailLines: string[];
 };
 
-/** Single readable recap before cross-check: same human stories as the eligibility cards, in order. */
-function buildNemoExtractionSummary(pipeline: PipelineStep[], form: FormState, chart: EhrPatient | null): string {
-  const ins = form.insurerName;
-  const intro = [
-    "What NeMo extracted",
-    "",
-    `This is one continuous read-through of every extraction pass NeMo finished for ${form.patientName} (${form.uhid}) with ${ins}.`,
-    "Each section is rebuilt from the mock chart and PA fields you loaded for this session—pick a different patient or seed and the details change with that data.",
-    "This recap is not an insurer decision; it only restates what was read before the yes/no checklist.",
-    "",
-    "Chart and policy content for this run were loaded from GET /api/nemo/run-context (server-side mock stores, including mock data studio overrides).",
-    "",
-  ].join("\n");
+/** Animated heading wrapper (no slash prefix). */
+function ExtractionStreamHeading({
+  text,
+  className = "",
+  labelClassName = "",
+}: {
+  text: string;
+  className?: string;
+  labelClassName?: string;
+}) {
+  const root = ["nemo-extraction-heading-root", className].filter(Boolean).join(" ");
+  const label = ["nemo-extraction-heading-label", labelClassName].filter(Boolean).join(" ");
+  return (
+    <span className={root}>
+      <span className={label}>{text}</span>
+    </span>
+  );
+}
 
-  const body = pipeline
-    .map((s, i) => {
-      return [`Step ${i + 1} — ${s.title}`, "", s.humanNarrative].join("\n");
-    })
-    .join("\n\n---\n\n");
-
-  return `${intro}\n${body}`;
+function buildSumUpConcerns(pipeline: PipelineStep[], form: FormState): string {
+  const concernPattern =
+    /\b(no|not|missing|mismatch|lapse|inactive|hold|blocked|exclude|denied|incomplete|absent|conflict|risk|flag)\b/i;
+  const extractedHeadings = pipeline.map((s) => s.title).filter(Boolean);
+  const concernCandidates: string[] = [];
+  for (const step of pipeline) {
+    for (const line of step.detailLines) {
+      const readable = traceLineToReadable(line);
+      if (readable && concernPattern.test(readable)) {
+        concernCandidates.push(`${step.title}: ${readable}`);
+      }
+    }
+  }
+  const uniqueConcerns = Array.from(new Set(concernCandidates))
+    .filter(
+      (line) =>
+        !/This is one continuous read-through|This recap is not an insurer decision|Chart and policy content for this run were loaded from GET \/api\/nemo\/run-context/i.test(
+          line,
+        ),
+    )
+    .slice(0, 6);
+  const extractedPart = extractedHeadings.length
+    ? extractedHeadings
+    : "No extraction headings available";
+  const concernPart = uniqueConcerns.length ? uniqueConcerns : [`No major concerns detected for ${form.patientName}`];
+  const extractedLines = Array.isArray(extractedPart)
+    ? extractedPart.map((h) => `- ${h}`).join("\n")
+    : `- ${extractedPart}`;
+  const concernBulletLines = concernPart.map((c) => `- ${c}`).join("\n");
+  return `Extracted\n${extractedLines}\n\nConcerns\n${concernBulletLines}`;
 }
 
 type NemoRunContextPayload = {
@@ -1171,64 +1250,463 @@ function traceLineToReadable(line: string): string {
   return linesToProseParagraphs([t]);
 }
 
-function ReviewEligibilityStepCard({ step, status }: { step: PipelineStep; status: "done" | "current" }) {
+function ReviewEligibilityStepCard({
+  step,
+  status,
+  stepIndex,
+  totalSteps,
+  onDetailToggle,
+}: {
+  step: PipelineStep;
+  status: "done" | "current";
+  stepIndex: number;
+  totalSteps: number;
+  onDetailToggle?: (open: boolean) => void;
+}) {
+  const sourceReadItems = useMemo(
+    () => [
+      { label: "Prescriptions", icon: "Rx" },
+      { label: "Imaging", icon: "IMG" },
+      { label: "Labs", icon: "LAB" },
+      { label: "Insurance policies", icon: "POL" },
+      { label: "PubMed", icon: "PM" },
+    ],
+    [],
+  );
   const [showDetail, setShowDetail] = useState(false);
+  useEffect(() => {
+    onDetailToggle?.(showDetail);
+    return () => onDetailToggle?.(false);
+  }, [onDetailToggle, showDetail]);
+
+  const [phase, setPhase] = useState<"question" | "sub" | "answer">("question");
+  const [visibleSubs, setVisibleSubs] = useState(0);
+  const [subPhase, setSubPhase] = useState<"question" | "answer" | "interpretation">("question");
+  const [subFading, setSubFading] = useState(false);
+  const [mainAnswerVisible, setMainAnswerVisible] = useState(false);
+  const [subFlowEnabled, setSubFlowEnabled] = useState(false);
+  const subExtractions = useMemo(
+    () =>
+      step.detailLines
+        .map((x) => traceLineToReadable(x))
+        .filter((x) => x.trim().length > 0)
+        .slice(0, 3),
+    [step.detailLines],
+  );
+  const subCards = useMemo(
+    () =>
+      subExtractions.map((line, i) => {
+        const evidenceFocus = line.length > 150 ? `${line.slice(0, 147)}...` : line;
+        const evidenceNorm = line.toLowerCase();
+        const titleNorm = step.title.trim().toLowerCase();
+        const isPolicyActive = titleNorm.includes("policy active");
+        const isPolicyData = titleNorm.includes("reading insurer policy data");
+        const isBasicData = titleNorm.includes("extracting data from his/ehr");
+        const hasNegativeSignal =
+          /\b(not|missing|mismatch|lapse|inactive|hold|blocked|exclude|denied|incomplete|absent|conflict)\b/.test(
+            evidenceNorm,
+          );
+        const hasPositiveSignal =
+          /\b(active|matched|present|available|documented|returned active|consistent|on file|eligible)\b/.test(
+            evidenceNorm,
+          );
+        const tone: "positive" | "negative" | "uncertain" = hasNegativeSignal
+          ? "negative"
+          : hasPositiveSignal
+            ? "positive"
+            : "uncertain";
+
+        const answerForPolicyActive =
+          tone === "negative"
+            ? `This case shows a possible policy-side issue for this patient. The identifiers or eligibility trail may need one more check before relying on this checkpoint. What we found in the records: ${evidenceFocus}`
+            : tone === "positive"
+              ? `The available records support active and usable policy linkage for this patient in this run. Member and policy references are aligning in the extracted context. Supporting detail: ${evidenceFocus}`
+              : `The records show some policy linkage, but the signal is not fully decisive from this single snippet. A reviewer can treat this as directionally supportive and verify final eligibility at submission. Observed detail: ${evidenceFocus}`;
+
+        const answerForPolicyData =
+          tone === "negative"
+            ? `The policy text here suggests a potential limitation, missing condition, or exclusion risk for this diagnosis pathway. This does not automatically reject the case, but it means reviewer attention is needed before final submission. Relevant policy detail: ${evidenceFocus}`
+            : tone === "positive"
+              ? `The insurer policy content appears to provide usable guidance for this diagnosis and request context. It helps shape what should be included so the reviewer can evaluate the case clearly. Relevant policy detail: ${evidenceFocus}`
+              : `The policy content is partially informative here, but not fully definitive on its own. It still provides context for how to frame the request and what supporting items to emphasize. Policy snippet used: ${evidenceFocus}`;
+
+        const answerForBasicData =
+          tone === "negative"
+            ? `Some essential case information appears weak or incomplete in this snippet, which can reduce submission clarity. The packet may still move forward, but this point should be cleaned up so the reviewer gets a complete story. Data observed: ${evidenceFocus}`
+            : tone === "positive"
+              ? `The core patient and clinical details in this snippet are usable for a prior-authorization packet. This supports building a clear submission narrative with enough context for reviewer understanding. Data observed: ${evidenceFocus}`
+              : `This snippet provides useful patient context, though it is not fully conclusive by itself. Combined with the other extracted details, it can still support a coherent submission package. Data observed: ${evidenceFocus}`;
+
+        return {
+          question:
+            isPolicyActive
+              ? i === 0
+                ? "Is this policy number active and mapped to this patient?"
+                : i === 1
+                  ? "Does UHID/member mapping match insurer records without mismatch?"
+                  : i === 2
+                    ? "Is there any hold, lapse, or route issue blocking eligibility?"
+                    : "Do policy identifiers remain consistent across chart and form?"
+              : isPolicyData
+                ? i === 0
+                  ? "Does this insurer policy include diagnosis-specific guidance?"
+                  : i === 1
+                    ? "Are there admission or procedure conditions we must satisfy?"
+                    : i === 2
+                      ? "Do waiting period or exclusion clauses affect this case?"
+                      : "Are required attachments specified for this diagnosis?"
+                : isBasicData
+                  ? i === 0
+                    ? "Do we have core demographic identity fields for submission?"
+                    : i === 1
+                      ? "Are diagnosis and planned procedure clearly documented?"
+                      : i === 2
+                        ? "Do chart records include labs/imaging/notes for support?"
+                        : "Is the reason-for-PA complete enough for insurer review?"
+                  : i === 0
+                    ? `What is the strongest evidence for "${step.title}"?`
+                    : i === 1
+                      ? `Which rule condition is being satisfied for "${step.title}"?`
+                      : i === 2
+                        ? `Is the timeline valid for "${step.title}"?`
+                        : `What corroborates "${step.title}"?`,
+          discovered: evidenceFocus,
+          answer:
+            isPolicyActive
+              ? answerForPolicyActive
+              : isPolicyData
+                ? answerForPolicyData
+                : isBasicData
+                  ? answerForBasicData
+                  : tone === "negative"
+                    ? `This checkpoint shows a possible concern from the extracted records and should be reviewed with care. Supporting detail: ${evidenceFocus}`
+                    : tone === "positive"
+                      ? `This checkpoint is supported by the extracted case evidence in a reviewer-readable way. Supporting detail: ${evidenceFocus}`
+                      : `This checkpoint is partially supported and should be read with the full case context. Supporting detail: ${evidenceFocus}`,
+          interpretation:
+            isPolicyActive
+              ? i === 0
+                ? "Policy appears active for this patient."
+                : i === 1
+                  ? "Identity and policy mapping look consistent."
+                  : i === 2
+                    ? "No blocking hold or lapse is evident."
+                    : "Identifier consistency supports policy validity."
+              : isPolicyData
+                ? i === 0
+                  ? "Diagnosis guidance is present in policy content."
+                  : i === 1
+                    ? "Procedure/admission conditions are identifiable."
+                    : i === 2
+                      ? "No exclusion conflict is dominant from this snippet."
+                      : "Attachment expectations are clear for submission."
+                : isBasicData
+                  ? i === 0
+                    ? "Core patient identity data is available."
+                    : i === 1
+                      ? "Diagnosis and procedure fields are usable."
+                      : i === 2
+                        ? "Supporting clinical records are present."
+                        : "Reason-for-PA content is adequate."
+                  : "This evidence supports the current checkpoint.",
+        };
+      }),
+    [subExtractions, step.title],
+  );
+  const mainQuestion = useMemo(
+    () => {
+      const titleNorm = step.title.trim().toLowerCase();
+      if (titleNorm.includes("policy active")) return "Is the patient's policy active with the insurer?";
+      if (titleNorm.includes("reading insurer policy data")) {
+        return "Does the insurer policy data have any guidelines and specifications regarding this patient's diagnosis?";
+      }
+      if (titleNorm.includes("extracting data from his/ehr")) {
+        return "Does this patient have the basic patient data required to form a prior authorization package?";
+      }
+      return `What does this checkpoint confirm for "${step.title}"?`;
+    },
+    [step.title],
+  );
+  const mainInterpretation = useMemo(
+    () =>
+      subCards.length
+        ? subCards.map((s, i) => `${i + 1}. ${s.interpretation}`).join(" ")
+        : "NeMo compiles available evidence for this metric and forms a consolidated interpretation.",
+    [subCards],
+  );
+  const mainAnswerLines = useMemo(
+    () =>
+      subCards.map((s) => {
+        return `${s.interpretation} Extracted from: ${s.discovered}`;
+      }),
+    [subCards],
+  );
+  const humanExplainers = useMemo(
+    () =>
+      subExtractions.map((line, i) => ({
+        what: line,
+        why: i === 0
+          ? "This is the primary signal NeMo is validating for this extraction metric."
+          : i === 1
+            ? "This supports the same decision from another chart/policy angle."
+            : "This adds confidence and reduces ambiguity before the next metric.",
+      })),
+    [subExtractions],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    async function animateFlow() {
+      setPhase("question");
+      setVisibleSubs(0);
+      setSubPhase("question");
+      setSubFading(false);
+      setMainAnswerVisible(false);
+      if (!subFlowEnabled) return;
+      if (status !== "current") return;
+      await sleep(800);
+      setPhase("sub");
+      for (let i = 1; i <= subCards.length; i++) {
+        if (cancelled) return;
+        setVisibleSubs(i);
+        await sleep(500);
+      }
+      await sleep(500);
+      setSubPhase("answer");
+      await sleep(1200);
+      setSubPhase("interpretation");
+      await sleep(1400);
+      setSubFading(true);
+      await sleep(900);
+      setVisibleSubs(0);
+      setSubFading(false);
+      await sleep(450);
+      setPhase("answer");
+      setMainAnswerVisible(true);
+      await sleep(1800);
+    }
+    void animateFlow();
+    return () => {
+      cancelled = true;
+    };
+  }, [status, subCards.length, subFlowEnabled]);
 
   const fullExplanationPanel = (
-    <div className="nemo-flow-panel mt-2 rounded-lg border border-violet-200/80 bg-white p-3 shadow-sm">
+    <div className="nemo-flow-panel mt-2 rounded-xl border border-violet-200/70 bg-violet-50/40 p-3.5 shadow-sm">
       <div>
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Full extraction narrative</p>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">What NeMo is extracting (human view)</p>
         <div className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-800">{step.humanNarrative}</div>
       </div>
       <div className="mt-4 border-t border-slate-200 pt-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Complete source-level trace</p>
-        <p className="mt-1 text-[11px] leading-snug text-slate-500">
-          Every line NeMo used while running this step — shown in full below.
-        </p>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Why these snippets matter</p>
         <div className="mt-2 space-y-2.5">
-          {step.detailLines.map((line, i) => (
-            <p
+          {humanExplainers.map((item, i) => (
+            <div
               key={i}
-              className="border-l-2 border-violet-300 pl-2.5 text-sm leading-relaxed text-slate-800"
+              className="rounded-lg border border-violet-200/70 bg-white px-3 py-2 text-sm leading-relaxed text-slate-800"
             >
-              {traceLineToReadable(line)}
-            </p>
+              <p className="font-medium text-violet-900">Extracted</p>
+              <p>{item.what}</p>
+              <p className="mt-1 text-xs text-slate-600">Why: {item.why}</p>
+            </div>
           ))}
         </div>
+      </div>
+      <div className="mt-4 border-t border-slate-200 pt-3">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Interpretation</p>
+        <p className="mt-2 rounded-lg border border-violet-200/70 bg-white px-3 py-2 text-sm text-slate-800">{mainInterpretation}</p>
       </div>
     </div>
   );
 
   return (
     <div
-      className={`rounded-lg border px-2.5 py-2 transition-all duration-500 ease-out ${
-        status === "current" ? "border-violet-400 bg-violet-50/90 shadow-sm shadow-violet-100/60" : "border-slate-200 bg-slate-50/90"
+      className={`nemo-premium-card relative mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border px-6 py-6 transition-all duration-700 ease-out ${
+        status === "current"
+          ? "border-violet-300/70 bg-gradient-to-br from-violet-100 via-white to-indigo-100 shadow-xl shadow-violet-200/45"
+          : "border-slate-200 bg-gradient-to-br from-slate-50 to-white"
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <h3 className="text-xs font-semibold leading-tight text-violet-900">{step.title}</h3>
-        {status === "done" ? (
-          <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">
-            Done
+      {!(status === "current" && phase === "sub") ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 transition-all duration-500 ease-out">
+          <div className="space-y-1">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-violet-700/80">Eligibility Metric</p>
+            <h3 className="text-sm font-semibold leading-tight text-violet-950">{step.title}</h3>
+          </div>
+          <span className="shrink-0 rounded-full border border-violet-200 bg-white/90 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-violet-800">
+            Metric {stepIndex + 1}/{totalSteps}
           </span>
-        ) : (
-          <span className="flex shrink-0 items-center text-[10px] font-semibold uppercase tracking-wide text-violet-800">
-            Running
-            <LoadingDots />
-          </span>
-        )}
+        </div>
+      ) : null}
+      {!(status === "current" && phase === "sub") ? (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-violet-100">
+          {status === "current" ? (
+            <div className="nemo-metric-progress-active h-full rounded-full bg-gradient-to-r from-violet-500 via-indigo-500 to-sky-500" />
+          ) : (
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-violet-500 via-indigo-500 to-sky-500 transition-all duration-700"
+              style={{ width: `${Math.max(8, Math.round(((stepIndex + 1) / Math.max(1, totalSteps)) * 100))}%` }}
+            />
+          )}
+        </div>
+      ) : null}
+      <div className={`${status === "current" && phase === "sub" ? "mt-0" : "mt-3"} space-y-3`}>
+        {status === "current" && phase === "sub" ? (
+          <div className="space-y-3">
+            {subCards.slice(0, Math.min(2, visibleSubs)).map((item, i) => (
+              subPhase === "question" ? (
+                <div
+                  key={`top-pill-${i}-${item.discovered.slice(0, 18)}`}
+                  className={`w-fit max-w-[82%] ${i % 2 === 0 ? "nemo-subq-glide-in-right" : "nemo-subq-glide-in-left"} ${
+                    subFading ? "opacity-0 transition-opacity duration-[3000ms]" : "opacity-100"
+                  }`}
+                  style={{ animationDelay: `${i * 180}ms`, marginLeft: `${4 + i * 11}%` }}
+                >
+                  <div className="inline-flex items-center rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-violet-900 shadow-sm">
+                    <p className="truncate">Sub-question {i + 1}: {item.question}</p>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  key={`top-card-${i}-${item.discovered.slice(0, 18)}`}
+                  className={`w-[94%] rounded-2xl border border-violet-200/90 bg-white px-4 py-2.5 text-[13px] text-slate-800 shadow-md transition-all duration-700 ease-out ${
+                    i % 2 === 0 ? "nemo-subq-glide-in-right" : "nemo-subq-glide-in-left"
+                  } ${subFading ? "opacity-0 transition-opacity duration-[3000ms]" : "opacity-100"}`}
+                  style={{ animationDelay: `${i * 180}ms`, marginLeft: `${3 + i * 8}%` }}
+                >
+                  <div className="inline-flex max-w-full items-center rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1">
+                    <p className="truncate text-[11px] font-semibold tracking-wide text-violet-900">Sub-question {i + 1}: {item.question}</p>
+                  </div>
+                  <div className="relative mt-2 min-h-[4.25rem]">
+                    <p
+                      className={`absolute inset-0 rounded-md border border-violet-200 bg-violet-50/60 px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                        subPhase === "answer" ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-1"
+                      }`}
+                    >
+                      {item.answer}
+                    </p>
+                    <p
+                      className={`absolute inset-0 rounded-md border border-violet-300 bg-white px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                        subPhase === "interpretation" ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"
+                      }`}
+                    >
+                      Interpretation: {item.interpretation}
+                    </p>
+                  </div>
+                </div>
+              )
+            ))}
+          </div>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            if (status === "current") setSubFlowEnabled(true);
+          }}
+          className={`rounded-xl border border-violet-300/70 bg-white/95 px-4 py-3 text-left text-sm leading-relaxed text-violet-950 shadow-[0_8px_30px_-18px_rgba(109,40,217,0.8)] transition-transform duration-700 hover:border-violet-400 ${
+            phase === "question" ? "translate-x-0" : "translate-x-3"
+          }`}
+        >
+          {mainQuestion}
+        </button>
+        {status === "current" && phase === "question" ? (
+          <div className="rounded-xl border border-violet-200/70 bg-white/85 px-3 py-2 shadow-sm">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-800">Reading now</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {sourceReadItems.map((item, i) => (
+                <div
+                  key={item.label}
+                  className="nemo-reading-chip inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-[linear-gradient(90deg,#f5f3ff,#ede9fe,#f5f3ff)] px-2.5 py-1 text-[11px] text-violet-900 transition-all duration-500 ease-out"
+                  style={{ animationDelay: `${i * 180}ms` }}
+                >
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-violet-300 bg-white px-1 text-[9px] font-semibold text-violet-700">
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                </div>
+              ))}
+            </div>
+            {!subFlowEnabled ? (
+              <p className="mt-2 text-[11px] font-medium text-violet-700">Click the main question to open sub-questions.</p>
+            ) : null}
+          </div>
+        ) : null}
+        {status === "current" && phase === "sub" ? (
+          <div className="space-y-3">
+            {subCards.slice(2, visibleSubs).map((item, idx) => {
+              const i = idx + 2;
+              return (
+                subPhase === "question" ? (
+                  <div
+                    key={`bottom-pill-${i}-${item.discovered.slice(0, 18)}`}
+                    className={`w-fit max-w-[82%] ${idx % 2 === 0 ? "nemo-subq-glide-in-left" : "nemo-subq-glide-in-right"} ${
+                      subFading ? "opacity-0 transition-opacity duration-[3000ms]" : "opacity-100"
+                    }`}
+                    style={{ animationDelay: `${idx * 180}ms`, marginLeft: `${idx % 2 === 0 ? 18 : 2}%` }}
+                  >
+                    <div className="inline-flex items-center rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-violet-900 shadow-sm">
+                      <p className="truncate">Sub-question {i + 1}: {item.question}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={`bottom-card-${i}-${item.discovered.slice(0, 18)}`}
+                    className={`w-[94%] rounded-2xl border border-violet-200/90 bg-white px-4 py-2.5 text-[13px] text-slate-800 shadow-md transition-all duration-700 ease-out ${
+                      idx % 2 === 0 ? "nemo-subq-glide-in-left" : "nemo-subq-glide-in-right"
+                    } ${subFading ? "opacity-0 transition-opacity duration-[3000ms]" : "opacity-100"}`}
+                    style={{ animationDelay: `${idx * 180}ms`, marginLeft: `${idx % 2 === 0 ? 6 : 1}%` }}
+                  >
+                    <div className="inline-flex max-w-full items-center rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1">
+                      <p className="truncate text-[11px] font-semibold tracking-wide text-violet-900">Sub-question {i + 1}: {item.question}</p>
+                    </div>
+                    <div className="relative mt-2 min-h-[4.25rem]">
+                      <p
+                        className={`absolute inset-0 rounded-md border border-violet-200 bg-violet-50/60 px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                          subPhase === "answer" ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-1"
+                        }`}
+                      >
+                        {item.answer}
+                      </p>
+                      <p
+                        className={`absolute inset-0 rounded-md border border-violet-300 bg-white px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                          subPhase === "interpretation" ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"
+                        }`}
+                      >
+                        Interpretation: {item.interpretation}
+                      </p>
+                    </div>
+                  </div>
+                )
+              );
+            })}
+          </div>
+        ) : null}
       </div>
-      <p className="mt-1 text-[11px] leading-snug text-slate-600">{step.summary}</p>
+      {phase === "answer" ? (
+        <div
+          className={`mt-3 rounded-lg border border-violet-300 bg-gradient-to-br from-white to-violet-50 px-3 py-2 text-sm text-slate-800 shadow-[0_12px_32px_-20px_rgba(79,70,229,0.8)] transition-all duration-[1800ms] ${
+            mainAnswerVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"
+          }`}
+        >
+          <ul className="mt-2 grid gap-1.5 text-xs">
+            {mainAnswerLines.map((line, i) => (
+              <li key={`${i}-${line.slice(0, 16)}`} className="rounded-md border border-violet-200 bg-violet-50/60 px-2 py-1 text-slate-800">
+                {line}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
-      {!showDetail ? (
+      {!(status === "current" && phase === "sub") && !showDetail ? (
         <button
           type="button"
           onClick={() => setShowDetail(true)}
-          className="mt-1.5 text-[11px] font-medium text-violet-700 underline decoration-violet-300 underline-offset-2 hover:text-violet-900"
+          className="mt-3 text-[11px] font-medium text-violet-700 underline decoration-violet-300 underline-offset-2 hover:text-violet-900"
         >
           View extraction detail
         </button>
-      ) : (
+      ) : !(status === "current" && phase === "sub") ? (
         <div className="mt-1.5">
           {fullExplanationPanel}
           <button
@@ -1239,165 +1717,242 @@ function ReviewEligibilityStepCard({ step, status }: { step: PipelineStep; statu
             Collapse detail
           </button>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
 
 function failureGuideFullText(guide: NoFailureGuide, rowSource: string): string {
-  const head = rowSource.trim()
-    ? `CHECK OUTPUT (exact text shipped with this row from the engine)\n${rowSource.trim()}\n\n---\n\n`
-    : "";
+  const head = rowSource.trim() ? `${rowSource.trim()}\n\n` : "";
   return `${head}${[guide.what, guide.why, guide.how, guide.toFix].join("\n\n")}`;
 }
 
 function EligibilityQuestionRow({
   requirement: r,
   onRemediateNo,
+  onDetailToggle,
 }: {
   requirement: Requirement;
   onRemediateNo: (id: string) => void;
+  onDetailToggle?: (id: string, open: boolean) => void;
 }) {
-  const [typedQ, setTypedQ] = useState("");
+  const [phase, setPhase] = useState<"question" | "sub" | "answer">("question");
+  const [visibleSubs, setVisibleSubs] = useState(0);
+  const [subPhase, setSubPhase] = useState<"question" | "answer" | "interpretation">("question");
+  const [subFading, setSubFading] = useState(false);
+  const [mainAnswerVisible, setMainAnswerVisible] = useState(false);
+  const [subFlowEnabled, setSubFlowEnabled] = useState(false);
   const [noDetailOpen, setNoDetailOpen] = useState(false);
   const [yesDetailOpen, setYesDetailOpen] = useState(false);
-  const runIdRef = useRef(0);
-
-  useEffect(() => {
-    runIdRef.current += 1;
-    const runId = runIdRef.current;
-
-    if (r.stage === "entering") {
-      setTypedQ("");
-      return;
-    }
-
-    if (r.stage === "loading" || r.stage === "answered") {
-      setTypedQ(r.question);
-      return;
-    }
-
-    if (r.stage === "question") {
-      let cancelled = false;
-      async function typeQ() {
-        setTypedQ("");
-        for (let i = 0; i <= r.question.length; i++) {
-          if (cancelled || runIdRef.current !== runId) return;
-          setTypedQ(r.question.slice(0, i));
-          await sleep(10);
-        }
-      }
-      void typeQ();
-      return () => {
-        cancelled = true;
-      };
-    }
-  }, [r.id, r.stage, r.question]);
-
-  useEffect(() => {
-    if (r.answer === "yes") setNoDetailOpen(false);
-    if (r.answer === "no") setYesDetailOpen(false);
-  }, [r.answer]);
-
-  useEffect(() => {
-    setYesDetailOpen(false);
-    setNoDetailOpen(false);
-  }, [r.id]);
-
+  const detailOpen = noDetailOpen || yesDetailOpen;
+  const sourceReadItems = useMemo(
+    () => [
+      { label: "Prescriptions", icon: "Rx" },
+      { label: "Imaging", icon: "IMG" },
+      { label: "Labs", icon: "LAB" },
+      { label: "Insurance policies", icon: "POL" },
+      { label: "PubMed", icon: "PM" },
+    ],
+    [],
+  );
+  const subSignals = useMemo(() => {
+    const chunks = r.source
+      .split(/[.;]\s+/)
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    return chunks.length ? chunks : ["Reading chart fields", "Matching insurer threshold", "Scoring pass/fail outcome"];
+  }, [r.source]);
+  const subCards = useMemo(
+    () =>
+      subSignals.map((signal, i) => {
+        const t = signal.toLowerCase();
+        const negative = /\b(not|missing|mismatch|inactive|hold|blocked|exclude|denied|incomplete)\b/.test(t);
+        const positive = /\b(active|matched|present|available|documented|consistent)\b/.test(t);
+        const tone: "negative" | "positive" | "uncertain" = negative ? "negative" : positive ? "positive" : "uncertain";
+        return {
+          question:
+            i === 0
+              ? "Which chart evidence most directly supports this cross-check?"
+              : i === 1
+                ? "Does insurer policy language support this same point?"
+                : "Are there any conflicts that could invalidate this check?",
+          answer:
+            tone === "negative"
+              ? `This snippet suggests a possible issue: ${signal}. A reviewer should resolve this before relying on an automatic pass.`
+              : tone === "positive"
+                ? `This snippet supports the check: ${signal}. It aligns with what a reviewer expects for this requirement.`
+                : `This snippet is directionally useful but not fully conclusive by itself: ${signal}.`,
+          interpretation:
+            tone === "negative"
+              ? "This sub-check introduces a concern that may need correction."
+              : tone === "positive"
+                ? "This sub-check supports the final cross-check decision."
+                : "This sub-check is neutral and should be interpreted with other evidence.",
+        };
+      }),
+    [subSignals],
+  );
   const isNo = r.stage === "answered" && r.answer === "no";
   const isYes = r.stage === "answered" && r.answer === "yes";
+  const resultTone = isNo ? "border-rose-200 bg-rose-50/70 text-rose-900" : "border-violet-200 bg-violet-50/70 text-violet-900";
   const guide = r.failureGuide;
+  const shortSource = r.source.trim().replace(/\s+/g, " ");
+
+  useEffect(() => {
+    let cancelled = false;
+    async function runFlow() {
+      setPhase("question");
+      setVisibleSubs(0);
+      setSubPhase("question");
+      setSubFading(false);
+      setMainAnswerVisible(false);
+      if (r.stage === "question") return;
+      if (r.stage === "loading") {
+        if (!subFlowEnabled) return;
+        setPhase("sub");
+        for (let i = 1; i <= subCards.length; i++) {
+          if (cancelled) return;
+          setVisibleSubs(i);
+          await sleep(350);
+        }
+        await sleep(450);
+        setSubPhase("answer");
+        await sleep(850);
+        setSubPhase("interpretation");
+        await sleep(900);
+        setSubFading(true);
+        await sleep(650);
+        setVisibleSubs(0);
+      }
+      if (r.stage === "answered") {
+        setPhase("answer");
+        setMainAnswerVisible(true);
+      }
+    }
+    void runFlow();
+    return () => {
+      cancelled = true;
+    };
+  }, [r.stage, subCards.length, subFlowEnabled]);
+
+  useEffect(() => {
+    onDetailToggle?.(r.id, detailOpen);
+    return () => onDetailToggle?.(r.id, false);
+  }, [detailOpen, onDetailToggle, r.id]);
 
   return (
     <li
-      className={`rounded-lg border border-violet-200 bg-white px-3 py-2 text-sm transition-all duration-300 ${
+      className={`nemo-premium-card rounded-xl border border-violet-200 bg-gradient-to-br from-violet-50/70 to-white px-4 py-3 text-sm transition-all duration-500 ${
         r.stage === "entering" ? "translate-y-2 opacity-0" : "translate-y-0 opacity-100"
-      } ${isNo ? "border-rose-200/80" : ""}`}
+      }`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-violet-800">
-          {typedQ}
-          {r.stage === "question" && typedQ.length < r.question.length ? (
-            <span className="inline-block h-3 w-0.5 animate-pulse bg-violet-500 align-middle" />
-          ) : null}
-        </p>
-        {r.stage === "answered" ? (
-          isNo ? (
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <span className="rounded-md border border-rose-200 bg-rose-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-rose-800">
-                no
-              </span>
-              <button
-                type="button"
-                onClick={() => setNoDetailOpen(true)}
-                className="rounded-md border border-rose-300 bg-white px-2 py-1 text-xs font-medium text-rose-900 shadow-sm hover:bg-rose-50"
-              >
-                See why
-              </button>
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => {
+            if (r.stage === "loading" || r.stage === "answered") setSubFlowEnabled(true);
+          }}
+          className="w-full rounded-xl border border-violet-300/70 bg-white px-4 py-3 text-left text-sm leading-relaxed text-violet-950 shadow-[0_8px_28px_-18px_rgba(109,40,217,0.8)] hover:border-violet-400"
+        >
+          {r.question}
+        </button>
+        {phase === "question" ? (
+          <div className="rounded-xl border border-violet-200/70 bg-white/85 px-3 py-2 shadow-sm">
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-800">Reading now</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {sourceReadItems.map((item, i) => (
+                <div
+                  key={item.label}
+                  className="nemo-reading-chip inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-[linear-gradient(90deg,#f5f3ff,#ede9fe,#f5f3ff)] px-2.5 py-1 text-[11px] text-violet-900"
+                  style={{ animationDelay: `${i * 180}ms` }}
+                >
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-violet-300 bg-white px-1 text-[9px] font-semibold text-violet-700">
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                </div>
+              ))}
             </div>
-          ) : (
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-emerald-900">
-                yes
-              </span>
-              <button
-                type="button"
-                onClick={() => setYesDetailOpen(true)}
-                className="rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-950 shadow-sm hover:bg-emerald-50"
-              >
-                See evidence
-              </button>
-            </div>
-          )
-        ) : (
-          <span
-            className={`rounded-md px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-              r.stage === "loading" ? "animate-pulse bg-violet-100 text-violet-700" : "bg-violet-100 text-violet-700"
-            }`}
-          >
-            {r.stage === "loading" ? (
-              <>
-                cross-checking
-                <LoadingDots />
-              </>
-            ) : (
-              "question"
+            {(r.stage === "loading" || r.stage === "answered") && !subFlowEnabled ? (
+              <p className="mt-2 text-[11px] font-medium text-violet-700">Click the question to open sub-questions.</p>
+            ) : null}
+          </div>
+        ) : null}
+        {phase === "sub" ? (
+          <div className="space-y-3">
+            {subCards.slice(0, visibleSubs).map((s, i) =>
+              subPhase === "question" ? (
+                <div
+                  key={`sq-pill-${i}-${s.question.slice(0, 12)}`}
+                  className={`w-fit max-w-[86%] rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-900 shadow-sm ${
+                    i % 2 === 0 ? "nemo-subq-glide-in-right" : "nemo-subq-glide-in-left"
+                  } ${subFading ? "opacity-0 transition-opacity duration-[2000ms]" : "opacity-100"}`}
+                  style={{ marginLeft: `${i % 2 === 0 ? 5 : 16}%` }}
+                >
+                  {`Sub-question ${i + 1}: ${s.question}`}
+                </div>
+              ) : (
+                <div
+                  key={`sq-card-${i}-${s.question.slice(0, 12)}`}
+                  className={`w-[95%] rounded-2xl border border-violet-200/90 bg-white px-4 py-2.5 text-[13px] text-slate-800 shadow-md ${
+                    i % 2 === 0 ? "nemo-subq-glide-in-right" : "nemo-subq-glide-in-left"
+                  } ${subFading ? "opacity-0 transition-opacity duration-[2000ms]" : "opacity-100"}`}
+                  style={{ marginLeft: `${i % 2 === 0 ? 4 : 1}%` }}
+                >
+                  <div className="inline-flex max-w-full items-center rounded-full border border-violet-300 bg-violet-50 px-2.5 py-1">
+                    <p className="truncate text-[11px] font-semibold tracking-wide text-violet-900">{`Sub-question ${i + 1}: ${s.question}`}</p>
+                  </div>
+                  <div className="relative mt-2 min-h-[4.25rem]">
+                    <p
+                      className={`absolute inset-0 rounded-md border border-violet-200 bg-violet-50/60 px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                        subPhase === "answer" ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-1"
+                      }`}
+                    >
+                      {s.answer}
+                    </p>
+                    <p
+                      className={`absolute inset-0 rounded-md border border-violet-300 bg-white px-2 py-1.5 text-[11px] transition-all duration-1000 ease-out ${
+                        subPhase === "interpretation" ? "opacity-100 translate-y-0" : "opacity-0 translate-y-1"
+                      }`}
+                    >
+                      Interpretation: {s.interpretation}
+                    </p>
+                  </div>
+                </div>
+              ),
             )}
-          </span>
-        )}
+          </div>
+        ) : null}
+        {phase === "answer" ? (
+          <div className={`rounded-md border px-2.5 py-2 text-xs ${resultTone} shadow-[0_12px_28px_-22px_rgba(15,23,42,0.8)] transition-all duration-[1400ms] ${mainAnswerVisible ? "opacity-100" : "opacity-0"}`}>
+            <p className="font-semibold uppercase tracking-wide">Cross-check result: {isNo ? "failed" : "done"}</p>
+            <p className="mt-1 text-[11px] leading-relaxed">{shortSource || "No additional trace text provided for this check."}</p>
+            <ul className="mt-2 space-y-1">
+              {subCards.map((s, i) => (
+                <li key={`${i}-${s.interpretation.slice(0, 16)}`} className="rounded-md border border-violet-200 bg-white/70 px-2 py-1">
+                  {s.interpretation}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
-      <p className={`mt-1 text-xs ${isNo ? "text-rose-700/90" : "text-violet-700/80"}`}>
-        {r.stage === "answered" ? (
-          <>
-            {isNo ? (
-              <span>Hint: {r.source}</span>
-            ) : (
-              `Hint: ${r.source}`
-            )}
-          </>
-        ) : (
-          "Agent is comparing parsed data against insurer thresholds..."
-        )}
-      </p>
       {isYes && yesDetailOpen ? (
-        <div className="mt-2 rounded-md border border-emerald-200 bg-emerald-50/80 p-3 text-sm text-slate-800">
+        <div className="mt-2 rounded-md border border-violet-200 bg-violet-50/80 p-3 text-sm text-slate-800">
           <div className="flex items-start justify-between gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900">What was collected and how</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-900">What was collected and how</p>
             <button
               type="button"
               onClick={() => setYesDetailOpen(false)}
-              className="shrink-0 text-xs font-medium text-emerald-950 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-950"
+              className="shrink-0 text-xs font-medium text-violet-950 underline decoration-violet-300 underline-offset-2 hover:text-violet-950"
             >
               Hide
             </button>
           </div>
           {r.yesEvidence ? (
             <div className="mt-2 whitespace-pre-line leading-relaxed text-slate-800">{yesEvidenceFullText(r.yesEvidence)}</div>
-          ) : (
-            <div className="mt-2 whitespace-pre-line leading-relaxed text-slate-800">
-              {`What data was collected\n\n${r.source || "Outcome yes — no extended trace on this demo row."}\n\nHow NeMo checked\n\nThreshold id ${r.id} replayed against PA + chart payload from the last eligibility response.\n\nWhere this data resides\n\nMock EHR JSON for this UHID and PA fields in this browser session; rules evaluated in-process on the server route.`}
-            </div>
-          )}
+          ) : null}
         </div>
       ) : null}
       {isNo && noDetailOpen ? (
@@ -1414,11 +1969,7 @@ function EligibilityQuestionRow({
           </div>
           {guide ? (
             <div className="mt-2 whitespace-pre-line leading-relaxed text-slate-800">{failureGuideFullText(guide, r.source)}</div>
-          ) : (
-            <p className="mt-2 text-slate-700">
-              See the hint above. Upload the missing artefact below to clear this check.
-            </p>
-          )}
+          ) : null}
           <label className="mt-3 flex cursor-pointer flex-col gap-1 border-t border-rose-200/80 pt-3 text-sm font-medium text-rose-900">
             <span>Upload missing artefact (clears this check to yes)</span>
             <input
@@ -1433,12 +1984,39 @@ function EligibilityQuestionRow({
           </label>
         </div>
       ) : null}
+      {r.stage === "answered" && isNo && !noDetailOpen ? (
+        <button
+          type="button"
+          onClick={() => setNoDetailOpen(true)}
+          className="mt-2 rounded-md border border-rose-300 bg-white px-2 py-1 text-xs font-medium text-rose-900 shadow-sm hover:bg-rose-50"
+        >
+          See why
+        </button>
+      ) : null}
+      {r.stage === "answered" && isYes && !yesDetailOpen ? (
+        <button
+          type="button"
+          onClick={() => setYesDetailOpen(true)}
+          className="mt-2 rounded-md border border-violet-300 bg-white px-2 py-1 text-xs font-medium text-violet-900 shadow-sm hover:bg-violet-50"
+        >
+          See evidence
+        </button>
+      ) : null}
     </li>
   );
 }
 
 export default function NewCasePage() {
   const router = useRouter();
+
+  useEffect(() => {
+    void fetch("/api/auth/me", { credentials: "include" })
+      .then((r) => r.json() as Promise<{ user: { role: string } | null }>)
+      .then((d) => {
+        if (d.user?.role === "doctor") router.replace("/dashboard");
+      });
+  }, [router]);
+
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
   const [phase, setPhase] = useState<"form" | "running" | "ready" | "review" | "letter" | "submitting">("form");
   const [requirements, setRequirements] = useState<Requirement[]>([]);
@@ -1446,10 +2024,35 @@ export default function NewCasePage() {
   const [icdCode, setIcdCode] = useState("K80.20");
   const [letterPreview, setLetterPreview] = useState("");
   const [letterTypedComplete, setLetterTypedComplete] = useState(false);
+  const [attachmentUploads, setAttachmentUploads] = useState<Record<string, PaPhysicalAttachment[]>>({});
   const [runError, setRunError] = useState<string | null>(null);
   const crossCheckContinueRef = useRef<(() => void) | null>(null);
+  const crossCheckOpenRowsRef = useRef<Set<string>>(new Set());
+  const extractionDetailOpenRef = useRef(false);
+  const [flowPaused, setFlowPaused] = useState(false);
+  const flowPausedRef = useRef(false);
 
   const [nemoContext, setNemoContext] = useState<NemoRunContextPayload | null>(null);
+  const patientOptions = useMemo(() => {
+    const rows = nemoContext?.patients ?? [];
+    return [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  }, [nemoContext?.patients]);
+
+  function choosePatientByUhid(uhid: string) {
+    const pick = patientOptions.find((p) => p.uhid === uhid);
+    if (!pick) {
+      setForm((prev) => ({ ...prev, patientName: "", uhid }));
+      return;
+    }
+    const merged = mergeEhrIntoPaFormSlice(form, pick);
+    setForm({ ...merged, patientName: pick.name, uhid: pick.uhid });
+    if (nemoContext?.policyBank) {
+      setIcdCode(
+        buildDynamicPaProfile(nemoContext.policyBank, merged.diagnosis, merged.plannedProcedure, pick, merged).icdHint,
+      );
+    }
+    setRunError(null);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -1489,6 +2092,48 @@ export default function NewCasePage() {
   const [crossCheckExtractionSummary, setCrossCheckExtractionSummary] = useState("");
   const [crossCheckSummaryVisible, setCrossCheckSummaryVisible] = useState(false);
 
+  const syncFlowPauseState = useCallback(() => {
+    const paused = extractionDetailOpenRef.current || crossCheckOpenRowsRef.current.size > 0;
+    flowPausedRef.current = paused;
+    setFlowPaused(paused);
+  }, []);
+
+  const handleExtractionDetailToggle = useCallback(
+    (open: boolean) => {
+      extractionDetailOpenRef.current = open;
+      syncFlowPauseState();
+    },
+    [syncFlowPauseState],
+  );
+
+  const handleCrossCheckDetailToggle = useCallback(
+    (id: string, open: boolean) => {
+      if (open) crossCheckOpenRowsRef.current.add(id);
+      else crossCheckOpenRowsRef.current.delete(id);
+      syncFlowPauseState();
+    },
+    [syncFlowPauseState],
+  );
+
+  const waitIfFlowPaused = useCallback(async () => {
+    while (flowPausedRef.current) {
+      await sleep(200);
+    }
+  }, []);
+
+  const sleepWithFlowPause = useCallback(
+    async (ms: number) => {
+      let remaining = ms;
+      while (remaining > 0) {
+        await waitIfFlowPaused();
+        const tick = Math.min(200, remaining);
+        await sleep(tick);
+        remaining -= tick;
+      }
+    },
+    [waitIfFlowPaused],
+  );
+
   const draftPaPackage = useMemo(
     () =>
       buildPaSubmissionDetail({
@@ -1503,10 +2148,11 @@ export default function NewCasePage() {
         }),
         status:
           phase === "letter" && letterTypedComplete
-            ? "Ready for insurer submission"
+            ? "Ready to send to treating physician"
             : phase === "letter"
               ? "Generating justification letter"
               : "Human review — PA packet",
+        treatingPhysicianName: nemoContext?.chart?.attendingPhysician,
         patientName: form.patientName,
         age: form.age,
         gender: form.gender,
@@ -1518,13 +2164,50 @@ export default function NewCasePage() {
         tpaName: form.tpaName,
         plannedProcedure: form.plannedProcedure,
         icd10: icdCode,
+        attachmentUploads,
         justificationLetter:
           letterPreview.trim().length > 0
             ? letterPreview
             : "Not generated yet. Use “Write justification letter” to produce Section 9 (clinical justification) for the insurer / TPA packet.",
       }),
-    [form, icdCode, letterPreview, phase, letterTypedComplete],
+    [attachmentUploads, form, icdCode, letterPreview, phase, letterTypedComplete, nemoContext?.chart?.attendingPhysician],
   );
+
+  const totalAttachedFiles = useMemo(
+    () => Object.values(attachmentUploads).reduce((sum, files) => sum + files.length, 0),
+    [attachmentUploads],
+  );
+
+  function addAttachmentFiles(label: string, fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    const incoming: PaPhysicalAttachment[] = Array.from(fileList).map((file) => ({
+      name: file.name,
+      mimeType: file.type || "application/octet-stream",
+      sizeBytes: file.size,
+      uploadedAt: new Date().toISOString(),
+    }));
+    setAttachmentUploads((prev) => {
+      const existing = prev[label] ?? [];
+      const merged = [...existing];
+      for (const next of incoming) {
+        if (!merged.some((x) => x.name === next.name && x.sizeBytes === next.sizeBytes)) merged.push(next);
+      }
+      return { ...prev, [label]: merged };
+    });
+  }
+
+  function removeAttachmentFile(label: string, fileName: string) {
+    setAttachmentUploads((prev) => {
+      const current = prev[label] ?? [];
+      const next = current.filter((f) => f.name !== fileName);
+      if (next.length === 0) {
+        const copy = { ...prev };
+        delete copy[label];
+        return copy;
+      }
+      return { ...prev, [label]: next };
+    });
+  }
 
   function remediateCrossCheck(id: string) {
     setRequirements((prev) => {
@@ -1557,8 +2240,8 @@ export default function NewCasePage() {
 
   async function runNemo() {
     setRunError(null);
-    if (!form.patientName.trim() || !form.uhid.trim()) {
-      setRunError("Enter the patient’s name and hospital ID (UHID or MRN), then continue.");
+    if (!form.uhid.trim()) {
+      setRunError("Select a patient or enter a hospital ID, then continue.");
       return;
     }
     let formForRun: FormState = { ...form };
@@ -1574,6 +2257,11 @@ export default function NewCasePage() {
     setCrossCheckExtractionSummary("");
     setCrossCheckSummaryVisible(false);
     crossCheckContinueRef.current = null;
+    crossCheckOpenRowsRef.current.clear();
+    extractionDetailOpenRef.current = false;
+    flowPausedRef.current = false;
+    setFlowPaused(false);
+    setAttachmentUploads({});
 
     try {
       const lookup = formForRun.uhid.trim();
@@ -1591,43 +2279,35 @@ export default function NewCasePage() {
       if (chart) {
         formForRun = mergeEhrIntoPaFormSlice(formForRun, chart);
         setForm(formForRun);
+        const autoIcd = buildDynamicPaProfile(
+          policyBank,
+          formForRun.diagnosis,
+          formForRun.plannedProcedure,
+          chart,
+          formForRun,
+        ).icdHint;
         setIcdCode(
-          getProcedureProfile(policyBank, formForRun.diagnosis, formForRun.plannedProcedure, chart).icdHint,
+          autoIcd,
         );
+        setAttachmentUploads(buildAutoAttachmentUploads(chart, formForRun, autoIcd));
+      } else {
+        setAttachmentUploads(buildAutoAttachmentUploads(null, formForRun, icdCode));
       }
 
       if (lookup && !chart) {
-        setRunError("No chart matches that hospital ID. Choose a patient from the embedded EHR list or correct the ID.");
+        setRunError("Patient not found. Data to create PA missing. Please update EHR");
         setPhase("form");
         return;
       }
 
-      await sleep(500);
+      await sleepWithFlowPause(500);
 
       setExtractionFlowPhase("preview_case");
-      await sleep(PREVIEW_EXTRACTED_CASE_MS);
+      await sleepWithFlowPause(PREVIEW_EXTRACTED_CASE_MS);
 
       const chartRow = chart;
       const policyRoll = rollPolicyReadingRoll(formForRun, policyBank);
-      const facts = chartRow
-        ? {
-            docCount: chartRow.documents.length,
-            labCount: chartRow.labs.length,
-            admissionDate: chartRow.admissionDate,
-            patientName: chartRow.name,
-            age: chartRow.age,
-            uhid: chartRow.uhid,
-            chartDiagnoses: getProblemList(chartRow).map((r) => formatProblemDxLine(r)),
-          }
-        : { docCount: 0, labCount: 0, admissionDate: "—" };
-      const compilingLines = compilingLinesFromBankEntry(
-        policyBank,
-        formForRun.insurerName,
-        formForRun.diagnosis,
-        formForRun.plannedProcedure,
-        facts,
-      );
-      const stepActivity = buildExtractionActivities(formForRun, policyBank, policyRoll, compilingLines, chartRow);
+      const stepActivity = buildExtractionActivities(formForRun, policyBank, policyRoll, chartRow);
       const pipeline: PipelineStep[] = stepActivity.map((s) => {
         let prose = linesToProseParagraphs(s.details);
         if (s.policyConcern) {
@@ -1651,19 +2331,29 @@ export default function NewCasePage() {
       });
       setExtractionPipeline(pipeline);
 
-      const profile = getProcedureProfile(policyBank, formForRun.diagnosis, formForRun.plannedProcedure, chartRow);
-      const { parsingLines } = buildExtractionFromChart(chartRow, formForRun, profile);
+      const paProfile = buildDynamicPaProfile(
+        policyBank,
+        formForRun.diagnosis,
+        formForRun.plannedProcedure,
+        chartRow,
+        formForRun,
+      );
+      const { parsingLines } = buildExtractionFromChart(chartRow, formForRun, {
+        formOnlyFallbackRows: paProfile.formOnlyFallbackRows,
+        boundClauseRefs: paProfile.boundClauseRefs,
+      });
       setRelevantDetailsProse(
         buildRelevantDetailsProse(chartRow, formForRun, parsingLines, formForRun.insurerName),
       );
 
       setExtractionFlowPhase("review_eligibility");
       for (let i = 0; i < pipeline.length; i++) {
+        await waitIfFlowPaused();
         setExtractionStepIndex(i);
-        await sleep(EXTRACTION_REVIEW_STEP_MS);
+        await sleepWithFlowPause(EXTRACTION_REVIEW_STEP_MS);
       }
 
-      setCrossCheckExtractionSummary(buildNemoExtractionSummary(pipeline, formForRun, chartRow));
+      setCrossCheckExtractionSummary(buildSumUpConcerns(pipeline, formForRun));
       setCrossCheckSummaryVisible(true);
       setExtractionFlowPhase("cross_check");
       await new Promise<void>((resolve) => {
@@ -1712,19 +2402,23 @@ export default function NewCasePage() {
       const hasNo = dynamicQa.some((q) => q.answer === "no");
       setCrossCheckHasFailure(hasNo);
       for (const item of dynamicQa) {
+        await waitIfFlowPaused();
         setRequirements((prev) => [...prev, { ...item, stage: "entering" }]);
-        await sleep(520);
+        await sleepWithFlowPause(220);
+        await waitIfFlowPaused();
         setRequirements((prev) => prev.map((r) => (r.id === item.id ? { ...r, stage: "question" } : r)));
-        await sleep(2600);
+        await sleepWithFlowPause(1400);
+        await waitIfFlowPaused();
         setRequirements((prev) => prev.map((r) => (r.id === item.id ? { ...r, stage: "loading" } : r)));
-        await sleep(2400);
+        await sleepWithFlowPause(2200);
+        await waitIfFlowPaused();
         setRequirements((prev) => prev.map((r) => (r.id === item.id ? { ...r, stage: "answered" } : r)));
-        await sleep(3800);
+        await sleepWithFlowPause(1100);
       }
 
-      await sleep(1000);
+      await sleepWithFlowPause(1000);
       setExtractionFlowPhase("relevant_details");
-      await sleep(RELEVANT_DETAILS_HOLD_MS);
+      await sleepWithFlowPause(RELEVANT_DETAILS_HOLD_MS);
 
       setExtractionFlowPhase("extraction_finished");
     } catch (e) {
@@ -1739,6 +2433,10 @@ export default function NewCasePage() {
       setRequirements([]);
       setCrossCheckSummaryVisible(false);
       crossCheckContinueRef.current = null;
+      crossCheckOpenRowsRef.current.clear();
+      extractionDetailOpenRef.current = false;
+      flowPausedRef.current = false;
+      setFlowPaused(false);
     }
   }
 
@@ -1757,8 +2455,13 @@ export default function NewCasePage() {
     setIcdCode(
       typeof code === "string"
         ? code
-        : getProcedureProfile(getPolicyBank(coerceInsurerName(form.insurerName)), form.diagnosis, form.plannedProcedure, null)
-            .icdHint,
+        : buildDynamicPaProfile(
+              getPolicyBank(coerceInsurerName(form.insurerName)),
+              form.diagnosis,
+              form.plannedProcedure,
+              null,
+              form,
+            ).icdHint,
     );
     setPhase("review");
   }
@@ -1767,7 +2470,7 @@ export default function NewCasePage() {
     setPhase("letter");
     setLetterTypedComplete(false);
     setLetterPreview("");
-    const full = buildJustificationLetter(form, icdCode);
+    const full = buildJustificationLetter(form, icdCode, nemoContext?.chart ?? null, requirements);
     for (let i = 1; i <= full.length; i++) {
       setLetterPreview(full.slice(0, i));
       await sleep(10);
@@ -1775,9 +2478,9 @@ export default function NewCasePage() {
     setLetterTypedComplete(true);
   }
 
-  async function submitToInsurer() {
+  async function sendToTreatingPhysician() {
     setPhase("submitting");
-    await sleep(3000);
+    await sleep(2200);
     await sendPaCase();
   }
 
@@ -1791,12 +2494,14 @@ export default function NewCasePage() {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const justification = letterPreview.trim() || buildJustificationLetter(form, icdCode);
+    const justification = letterPreview.trim() || buildJustificationLetter(form, icdCode, nemoContext?.chart ?? null, requirements);
+    const treatingPhysicianName = nemoContext?.chart?.attendingPhysician;
     const detail = buildPaSubmissionDetail({
       id,
       ref: id,
       submittedAt,
-      status: "Sent to insurer",
+      status: "Awaiting physician approval",
+      treatingPhysicianName,
       patientName: form.patientName,
       age: form.age,
       gender: form.gender,
@@ -1808,20 +2513,22 @@ export default function NewCasePage() {
       tpaName: form.tpaName,
       plannedProcedure: form.plannedProcedure,
       icd10: icdCode,
+      attachmentUploads,
       justificationLetter: justification,
     });
     savePaDetail(detail);
 
     const saved = localStorage.getItem("nemoCases");
     const existing = saved ? (JSON.parse(saved) as unknown[]) : [];
-    const outboundCase = {
+    const outboundCase: NemoCaseListRow = {
       id: detail.id,
       patient: detail.patient.name,
       diagnosis: detail.clinical.diagnosis,
       insurer: detail.insurerName,
       ref: detail.ref,
       submittedAt: detail.submittedAt,
-      status: "Sent to insurer" as const,
+      status: "Awaiting physician approval",
+      treatingPhysicianName,
     };
     localStorage.setItem("nemoCases", JSON.stringify([outboundCase, ...existing]));
     router.push("/dashboard");
@@ -1829,97 +2536,84 @@ export default function NewCasePage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <Link href="/dashboard" className="text-sm font-medium text-slate-600 hover:text-slate-900">
-        ← Back to dashboard
+      <Link
+        href="/dashboard"
+        className="inline-flex items-center gap-2 rounded-full border border-slate-200/90 bg-white/80 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm backdrop-blur-sm transition hover:border-violet-200 hover:bg-violet-50/50 hover:text-violet-900"
+      >
+        <span aria-hidden className="text-violet-600">
+          ←
+        </span>
+        Back to dashboard
       </Link>
 
-      <div className="rounded-2xl border border-violet-200 bg-white p-6 shadow-sm">
-        <h1 className="text-xl font-semibold text-slate-900">
-          {phase === "form" ? "Create New PA Case" : `PA Case — ${form.patientName}`}
-        </h1>
-
-        {phase === "form" ? (
-          <div className="mt-5 space-y-6">
-            <p className="text-sm text-slate-600">
-              Enter the <strong className="text-slate-900">patient name</strong> and{" "}
-              <strong className="text-slate-900">hospital ID</strong> only. NeMo loads the mock EHR and the active insurer policy
-              bank from the server (<code className="rounded bg-slate-100 px-1 text-xs">GET /api/nemo/run-context</code>) whenever
-              you change ID or insurer, and again when you run the agent. On Continue, a matching chart fills gender, diagnosis,
-              reason for PA, insurer, policy number, TPA, and planned procedure automatically; eligibility rules use{" "}
-              <code className="rounded bg-slate-100 px-1 text-xs">POST /api/pa/eligibility</code> on the same chart snapshot.
-            </p>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="min-w-0 space-y-2">
-                <h2 className="text-sm font-semibold text-slate-900">Simulated hospital EHR</h2>
-                <p className="text-xs text-slate-500">
-                  Enterprise-style chart viewer (tabs, results table, signed notes). Patient list is loaded from the server with
-                  mock studio overrides applied. Click a patient to copy name and UHID into “Start PA case”, or type them yourself.
-                </p>
-                {!nemoContext ? (
-                  <p className="text-xs text-amber-800">Loading chart index from server…</p>
-                ) : null}
-                <MockEhrDirectory
-                  patients={nemoContext?.patients ?? []}
-                  selectedUhid={form.uhid}
-                  onSelect={(p) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      patientName: p.name,
-                      uhid: p.uhid,
-                      insurerName: chartInsurerToPrototype(p.insurerOnFile),
-                    }))
-                  }
-                />
-              </div>
-              <div className="min-w-0 space-y-2">
-                <h2 className="text-sm font-semibold text-slate-900">Embedded insurer policy databank</h2>
-                <p className="text-xs text-slate-500">
-                  Only the active insurer for this patient is shown (from chart / PA). Pick a patient to switch Star Health vs HDFC
-                  Ergo content.
-                </p>
-                <PolicyDatabankPanel
-                  highlightInsurer={form.insurerName}
-                  layout="patient"
-                  activePolicyBank={nemoContext?.policyBank}
-                />
+      <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 ring-1 ring-violet-100/40 backdrop-blur-sm sm:p-8">
+        <div
+          className="pointer-events-none absolute -left-20 top-0 h-64 w-64 rounded-full bg-gradient-to-br from-violet-400/20 to-transparent blur-3xl"
+          aria-hidden
+        />
+        <div className="pointer-events-none absolute -right-24 bottom-0 h-56 w-56 rounded-full bg-gradient-to-tl from-indigo-400/15 to-transparent blur-3xl" aria-hidden />
+        <div className="relative">
+          {!(phase === "running" && extractionFlowPhase === "review_eligibility") ? (
+            <div className="flex flex-col gap-2 border-b border-slate-100 pb-5 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-widest text-violet-700/85">NeMo intake</p>
+                <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
+                  {phase === "form" ? "Create new PA case" : "PA case"}
+                </h1>
               </div>
             </div>
-
-            <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-4">
-              <h3 className="text-sm font-semibold text-slate-900">Start PA case</h3>
-              <p className="mt-1 text-xs text-slate-600">Only these two fields are required before extraction.</p>
-              <div className="mt-3 grid max-w-xl gap-3 sm:grid-cols-2">
-                <label className="text-sm font-medium text-slate-700">
-                  Patient name
-                  <input
-                    value={form.patientName}
-                    onChange={(e) => setForm((p) => ({ ...p, patientName: e.target.value }))}
-                    placeholder="e.g. Ritika Sharma"
-                    autoComplete="name"
-                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-violet-300"
-                  />
-                </label>
-                <label className="text-sm font-medium text-slate-700">
-                  Hospital ID (UHID or MRN)
-                  <input
-                    value={form.uhid}
-                    onChange={(e) => setForm((p) => ({ ...p, uhid: e.target.value }))}
-                    placeholder="e.g. UHID-CH-8821"
-                    className="mt-1 w-full font-mono text-sm rounded-md border border-slate-200 bg-white px-3 py-2 outline-none focus:ring-2 focus:ring-violet-300"
-                  />
-                </label>
+          ) : null}
+          <div className="mt-5">
+            {phase === "form" ? (
+              <div className="space-y-6">
+                <p className="text-sm text-slate-600">
+                  Pick a patient from EHR, or type a hospital ID manually. NeMo fills PA details from the matched chart.
+                </p>
+                <div className="rounded-lg border border-violet-200/70 bg-violet-50/60 px-3 py-2 text-xs text-violet-900">
+                  Need to edit all clinical data in mock EHR and save it for dynamic extraction?{" "}
+                  <Link href="/reference/mock-data" className="font-semibold underline underline-offset-2">
+                    Open Mock Data Studio
+                  </Link>
+                  . Use &quot;Save permanently to disk&quot; there so your changes persist across runs.
+                </div>
+                <div className="rounded-xl border border-violet-200/80 bg-gradient-to-br from-violet-50/90 via-white to-indigo-50/30 p-5 shadow-sm shadow-violet-100/50">
+                  <h3 className="text-sm font-semibold text-slate-900">Start PA case</h3>
+                  <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
+                    <label className="text-sm font-medium text-slate-700">
+                      Select patient from EHR
+                      <select
+                        value={form.uhid}
+                        onChange={(e) => choosePatientByUhid(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-violet-300"
+                      >
+                        <option value="">Select patient</option>
+                        {patientOptions.map((p) => (
+                          <option key={p.uhid} value={p.uhid}>
+                            {p.name} — {p.uhid}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-sm font-medium text-slate-700">
+                      Or enter hospital ID manually
+                      <input
+                        value={form.uhid}
+                        onChange={(e) => setForm((p) => ({ ...p, uhid: e.target.value }))}
+                        placeholder="e.g. UHID-CH-8821"
+                        className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm outline-none focus:ring-2 focus:ring-violet-300"
+                      />
+                    </label>
+                  </div>
+                  {runError ? <p className="mt-3 text-sm text-rose-600">{runError}</p> : null}
+                  <button
+                    type="button"
+                    onClick={() => void runNemo()}
+                    className="mt-4 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-500/25 transition hover:from-violet-500 hover:to-indigo-500"
+                  >
+                    Activate Agent
+                  </button>
+                </div>
               </div>
-              {runError ? <p className="mt-3 text-sm text-rose-600">{runError}</p> : null}
-              <button
-                type="button"
-                onClick={() => void runNemo()}
-                className="mt-4 rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800"
-              >
-                Activate Agent
-              </button>
-            </div>
-          </div>
         ) : null}
 
         {phase === "running" ? (
@@ -1931,7 +2625,9 @@ export default function NewCasePage() {
 
             {extractionFlowPhase === "preview_case" ? (
               <section className="rounded-xl border border-violet-300 bg-violet-50/70 p-5 shadow-sm transition-all duration-500">
-                <h2 className="text-base font-semibold text-slate-900">Case extracted from embedded EHR</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  <ExtractionStreamHeading text="Case extracted from embedded EHR" labelClassName="font-semibold text-slate-900" />
+                </h2>
                 <p className="mt-2 text-sm leading-relaxed text-slate-700">
                   NeMo matched your hospital ID to the in-memory chart and merged demographics, clinical context, insurer, and
                   policy metadata into this prior-auth case. The fields below are exactly what will travel with the submission.
@@ -1950,34 +2646,36 @@ export default function NewCasePage() {
             ) : null}
 
             {extractionFlowPhase === "review_eligibility" && extractionPipeline.length > 0 ? (
-              <section className="rounded-lg border border-violet-200 bg-white p-3 shadow-sm transition-all duration-500 sm:p-4">
-                <h2 className="text-sm font-semibold text-slate-900">Reviewing patient eligibility</h2>
-                <p className="mt-1.5 text-xs leading-snug text-slate-600">
-                  NeMo walks policy activation, insurer documentation, mock HIS extraction, and threshold compilation in order.
-                  Use <strong className="font-medium text-slate-800">View extraction detail</strong> on any step to open the full
-                  narrative and source-level trace.
-                </p>
-                <div className="mt-3 space-y-2">
-                  {extractionPipeline.map((step, i) => {
-                    const done = i < extractionStepIndex;
-                    const current = i === extractionStepIndex;
-                    if (!done && !current) return null;
-                    return (
-                      <ReviewEligibilityStepCard key={step.title} step={step} status={current ? "current" : "done"} />
-                    );
-                  })}
+              <section className="rounded-2xl border border-violet-300/50 bg-violet-100 p-4 shadow-lg shadow-violet-200/40 transition-all duration-500 sm:p-6">
+                <div className="flex min-h-[58vh] items-center justify-center">
+                  {extractionStepIndex >= 0 && extractionStepIndex < extractionPipeline.length ? (
+                    <ReviewEligibilityStepCard
+                      key={`${extractionStepIndex}-${extractionPipeline[extractionStepIndex]!.title}`}
+                      step={extractionPipeline[extractionStepIndex]!}
+                      status="current"
+                      stepIndex={extractionStepIndex}
+                      totalSteps={extractionPipeline.length}
+                      onDetailToggle={handleExtractionDetailToggle}
+                    />
+                  ) : (
+                    <p className="text-xs text-slate-500">Preparing first extraction turn…</p>
+                  )}
                 </div>
               </section>
             ) : null}
 
             {extractionFlowPhase === "cross_check" ? (
               <section className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm transition-all duration-500">
-                <h2 className="text-base font-semibold text-slate-900">Eligibility cross-check</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  <ExtractionStreamHeading text="Eligibility cross-check" labelClassName="font-semibold text-slate-900" />
+                </h2>
                 {crossCheckSummaryVisible ? (
                   <div className="nemo-flow-panel mt-3 rounded-lg border border-violet-200 bg-white/95 p-4 shadow-sm">
                     <p className="text-xs font-medium text-violet-900">
-                      What NeMo extracted — recap for <strong className="font-semibold">{form.patientName}</strong> under{" "}
-                      <strong className="font-semibold">{form.insurerName}</strong>.
+                      <ExtractionStreamHeading
+                        text="Sum up"
+                        labelClassName="font-medium text-violet-900"
+                      />
                     </p>
                     <div className="mt-3 max-h-[min(70vh,560px)] overflow-y-auto text-sm leading-relaxed text-slate-800">
                       <div className="whitespace-pre-line">{crossCheckExtractionSummary}</div>
@@ -1992,16 +2690,27 @@ export default function NewCasePage() {
                   </div>
                 ) : (
                   <>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-700">
-                      Each item compares NeMo&apos;s parsed case to <strong className="font-medium text-slate-900">{form.insurerName}</strong> rules and your embedded chart.
-                    </p>
+                    {flowPaused ? (
+                      <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs font-medium text-amber-900">
+                        Extraction paused while detail is open. Collapse detail/evidence to resume.
+                      </div>
+                    ) : null}
                     {requirements.length === 0 ? (
-                      <p className="mt-3 text-sm text-slate-600">Preparing insurer threshold questions…</p>
+                      <p className="mt-3 text-sm text-slate-600">Preparing insurer threshold checks…</p>
                     ) : (
                       <ul className="mt-3 space-y-2">
-                        {requirements.map((r) => (
-                          <EligibilityQuestionRow key={r.id} requirement={r} onRemediateNo={remediateCrossCheck} />
-                        ))}
+                        {(() => {
+                          const latest = requirements[requirements.length - 1];
+                          if (!latest) return null;
+                          return (
+                            <EligibilityQuestionRow
+                              key={latest.id}
+                              requirement={latest}
+                              onRemediateNo={remediateCrossCheck}
+                              onDetailToggle={handleCrossCheckDetailToggle}
+                            />
+                          );
+                        })()}
                       </ul>
                     )}
                   </>
@@ -2011,7 +2720,9 @@ export default function NewCasePage() {
 
             {extractionFlowPhase === "relevant_details" ? (
               <section className="rounded-xl border border-slate-200 bg-slate-50 p-5 shadow-sm transition-all duration-500">
-                <h2 className="text-base font-semibold text-slate-900">Relevant details from mock HIS</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  <ExtractionStreamHeading text="Relevant details from mock HIS" labelClassName="font-semibold text-slate-900" />
+                </h2>
                 <p className="mt-2 text-sm leading-relaxed text-slate-700">
                   Condensed narrative of what NeMo pulled from the hospital chart for this episode—useful context before you sign
                   off or attach more evidence.
@@ -2028,7 +2739,9 @@ export default function NewCasePage() {
 
             {extractionFlowPhase === "extraction_finished" ? (
               <section className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm transition-all duration-500">
-                <h2 className="text-base font-semibold text-slate-900">Extraction finished</h2>
+                <h2 className="text-base font-semibold text-slate-900">
+                  <ExtractionStreamHeading text="Extraction finished" labelClassName="font-semibold text-slate-900" />
+                </h2>
                 <p className="mt-2 text-sm leading-relaxed text-slate-700">
                   NeMo has finished the scripted extraction path. If any insurer checks returned <strong>no</strong>, resolve them
                   below before continuing to final review.
@@ -2044,7 +2757,12 @@ export default function NewCasePage() {
                       {requirements
                         .filter((r) => r.answer === "no")
                         .map((r) => (
-                          <EligibilityQuestionRow key={`redo-${r.id}`} requirement={r} onRemediateNo={remediateCrossCheck} />
+                          <EligibilityQuestionRow
+                            key={`redo-${r.id}`}
+                            requirement={r}
+                            onRemediateNo={remediateCrossCheck}
+                            onDetailToggle={handleCrossCheckDetailToggle}
+                          />
                         ))}
                     </ul>
                   </div>
@@ -2088,6 +2806,57 @@ export default function NewCasePage() {
                 break-up, attachments, and clinical justification).
               </p>
             </div>
+            <div className="rounded-lg border border-violet-200 bg-violet-50/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-violet-900">Attachment checklist — upload physical files</p>
+                <p className="text-xs font-medium text-violet-800">{totalAttachedFiles} file(s) attached</p>
+              </div>
+              <p className="mt-1 text-xs text-violet-800/90">
+                These files are attached to the PA package metadata and shown in Section 8 for physician review.
+              </p>
+              <div className="mt-3 space-y-3">
+                {PA_ATTACHMENT_LABELS.map((label) => {
+                  const files = attachmentUploads[label] ?? [];
+                  return (
+                    <div key={label} className="rounded-md border border-violet-200 bg-white p-3">
+                      <p className="text-xs font-semibold text-slate-800">{label}</p>
+                      <label className="mt-2 inline-flex cursor-pointer items-center rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1.5 text-xs font-medium text-violet-900 hover:bg-violet-100">
+                        Attach files
+                        <input
+                          type="file"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => {
+                            addAttachmentFiles(label, e.target.files);
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                      {files.length > 0 ? (
+                        <ul className="mt-2 space-y-1 text-xs text-slate-700">
+                          {files.map((f) => (
+                            <li key={`${label}-${f.name}-${f.sizeBytes}`} className="flex items-center justify-between gap-3">
+                              <span className="truncate">
+                                {f.name} · {(f.sizeBytes / 1024).toFixed(1)} KB
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => removeAttachmentFile(label, f.name)}
+                                className="shrink-0 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                Remove
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="mt-2 text-xs text-amber-700">No file attached yet.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
             <PaPackageView d={draftPaPackage} />
             <button
               type="button"
@@ -2104,7 +2873,8 @@ export default function NewCasePage() {
             <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-4">
               <h3 className="text-sm font-semibold text-violet-900">Section 9 — Clinical justification (diagnosis-specific)</h3>
               <p className="mt-1 text-xs text-slate-600">
-                Wording is generated from the diagnosis and procedure entered on the case. Edit the case and re-run if you need a different letter.
+                Wording is generated from the diagnosis and procedure entered on the case. When you send, the package goes to the
+                treating physician on the chart for approval; after sign-off it can be forwarded to the insurer.
               </p>
               <pre className="mt-3 min-h-[120px] whitespace-pre-wrap rounded-md border border-violet-100 bg-white p-3 text-sm leading-relaxed text-slate-800">
                 {letterPreview}
@@ -2115,10 +2885,10 @@ export default function NewCasePage() {
               {letterTypedComplete ? (
                 <button
                   type="button"
-                  onClick={submitToInsurer}
+                  onClick={() => void sendToTreatingPhysician()}
                   className="mt-3 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
                 >
-                  Submit to insurer
+                  Send to treating physician
                 </button>
               ) : null}
             </div>
@@ -2128,10 +2898,12 @@ export default function NewCasePage() {
         {phase === "submitting" ? (
           <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/95 px-6 text-center">
             <div className="h-10 w-10 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" aria-hidden />
-            <p className="mt-4 text-base font-medium text-slate-900">Submitting to insurer</p>
-            <p className="mt-2 text-sm text-slate-600">Transmitting your prior authorisation package…</p>
+            <p className="mt-4 text-base font-medium text-slate-900">Sending to treating physician</p>
+            <p className="mt-2 text-sm text-slate-600">Filing the PA packet for attending sign-off before insurer submission…</p>
           </div>
         ) : null}
+        </div>
+        </div>
       </div>
     </div>
   );

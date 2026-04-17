@@ -74,6 +74,147 @@
         }
       ],
       "conservativeWeeksDocumented": 4
+    },
+    {
+      "mrn": "MRN-DEMO-9000",
+      "uhid": "UHID-DEMO-9000",
+      "name": "MEGHA KALRA",
+      "age": 48,
+      "sex": "Female",
+      "ward": "General surgery — Ward B",
+      "admissionDate": "2026-04-09",
+      "diagnoses": [
+        "Colon Cancer"
+      ],
+      "insurerOnFile": "Star Health",
+      "policyNumberOnFile": "STAR-DEMO-10001",
+      "attendingPhysician": "Dr. NeMo Demo",
+      "documents": [
+        {
+          "id": "plain-doc-fallback",
+          "kind": "SURGEON_NOTE",
+          "title": "Chart summary",
+          "effectiveDate": "2026-04-09",
+          "summary": "Working problems: Colon Cancer. No free-text clinical block was provided."
+        }
+      ],
+      "labs": [],
+      "specialistNotes": [
+        {
+          "specialty": "Treating service",
+          "dated": "2026-04-09",
+          "signed": true,
+          "headline": "Active problems include Colon Cancer."
+        }
+      ],
+      "conservativeWeeksDocumented": 4
+    },
+    {
+      "mrn": "GEN-UHID-HDFC-4000",
+      "uhid": "UHID-HDFC-4000",
+      "name": "Basheer Ahmed",
+      "age": 45,
+      "sex": "Male",
+      "ward": "Medical ICU",
+      "admissionDate": "2026-04-05",
+      "diagnoses": [
+        "Severe sepsis — urinary source",
+        "Acute kidney injury"
+      ],
+      "problemList": [
+        {
+          "icd10": "A41.9",
+          "description": "Severe sepsis — urinary source"
+        },
+        {
+          "icd10": "N17.9",
+          "description": "Acute kidney injury"
+        }
+      ],
+      "insurerOnFile": "HDFC Ergo",
+      "policyNumberOnFile": "POLICY-TBD",
+      "attendingPhysician": "Dr. R. Haque",
+      "documents": [
+        {
+          "id": "plain-doc-1",
+          "kind": "LAB_PANEL",
+          "title": "See structured impression in labs section.",
+          "effectiveDate": "2026-04-05",
+          "summary": "See structured impression in labs section."
+        },
+        {
+          "id": "plain-doc-2",
+          "kind": "SURGEON_NOTE",
+          "title": "Sonographic narrative tied to working problem: Severe sepsis — urinar…",
+          "effectiveDate": "2026-04-05",
+          "summary": "Sonographic narrative tied to working problem: Severe sepsis — urinary source."
+        },
+        {
+          "id": "plain-doc-3",
+          "kind": "SURGEON_NOTE",
+          "title": "Government-issued ID indexed to registration.",
+          "effectiveDate": "2026-04-05",
+          "summary": "Government-issued ID indexed to registration."
+        },
+        {
+          "id": "plain-doc-4",
+          "kind": "INSURANCE_CARD",
+          "title": "Insurer e-card / policy identifier on file.",
+          "effectiveDate": "2026-04-05",
+          "summary": "Insurer e-card / policy identifier on file."
+        },
+        {
+          "id": "plain-doc-5",
+          "kind": "SURGEON_NOTE",
+          "title": "Consultant plan and indication narrative referencing Severe sepsis —…",
+          "effectiveDate": "2026-04-05",
+          "summary": "Consultant plan and indication narrative referencing Severe sepsis — urinary source."
+        },
+        {
+          "id": "plain-doc-6",
+          "kind": "SURGEON_NOTE",
+          "title": "Signed or cosigned in mock EHR — narrative aligns with admission diag…",
+          "effectiveDate": "2026-04-05",
+          "summary": "Signed or cosigned in mock EHR — narrative aligns with admission diagnosis cluster."
+        },
+        {
+          "id": "plain-doc-7",
+          "kind": "SURGEON_NOTE",
+          "title": "Signed or cosigned in mock EHR — narrative aligns with admission diag…",
+          "effectiveDate": "2026-04-05",
+          "summary": "Signed or cosigned in mock EHR — narrative aligns with admission diagnosis cluster."
+        },
+        {
+          "id": "plain-doc-8",
+          "kind": "SURGEON_NOTE",
+          "title": "Chemistry / haematology surveillance row auto-generated for mock depth.",
+          "effectiveDate": "2026-04-05",
+          "summary": "Chemistry / haematology surveillance row auto-generated for mock depth."
+        },
+        {
+          "id": "plain-doc-9",
+          "kind": "SURGEON_NOTE",
+          "title": "Signed or cosigned in mock EHR — narrative aligns with admission diag…",
+          "effectiveDate": "2026-04-05",
+          "summary": "Signed or cosigned in mock EHR — narrative aligns with admission diagnosis cluster."
+        }
+      ],
+      "labs": [
+        {
+          "panel": "Chart-referenced labs (mock)",
+          "collectedAt": "2026-04-05",
+          "impression": "See structured impression in labs section.\n\nSonographic narrative tied to working problem: Severe sepsis — urinary source.\n\nGovernment-issued ID indexed to registration.\n\nInsurer e-card / policy ident…"
+        }
+      ],
+      "specialistNotes": [
+        {
+          "specialty": "Treating service",
+          "dated": "2026-04-05",
+          "signed": true,
+          "headline": "Active problems include Severe sepsis — urinary source."
+        }
+      ],
+      "conservativeWeeksDocumented": 0
     }
   ],
   "policyBanks": {}

@@ -11,9 +11,10 @@
     "dev:3005": "npx --yes kill-port 3005 && next dev --webpack --hostname 127.0.0.1 -p 3005",
     "open:nemo": "npx --yes open-cli http://127.0.0.1:3005/login",
     "open:nemo:3000": "npx --yes open-cli http://127.0.0.1:3000/login",
-    "build": "next build",
+    "build": "node scripts/clear-next-lock.mjs && next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "audit:mock-ehr": "node scripts/audit-mock-ehr-json.mjs"
   },
   "dependencies": {
     "@prisma/client": "^7.7.0",

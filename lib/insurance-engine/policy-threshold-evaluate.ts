@@ -5,6 +5,7 @@ import {
   toPrototypeInsurer,
   type PolicyThresholdRow,
 } from "@/lib/insurance-engine/policy-databank";
+import { chartEvidenceGapsForRow, chartEvidenceScoreForRow } from "@/lib/insurance-engine/threshold-chart-evidence";
 import type { EvaluationContext, ThresholdCheckResult } from "@/lib/insurance-engine/types";
 import type { EhrDocKind } from "@/lib/mock-ehr/types";
 
@@ -33,6 +34,10 @@ function hasSignedSpecialist(ehr: EvaluationContext["ehr"], specialtyNeedles: st
 
 function chartDiagnosisStrings(ehr: EvaluationContext["ehr"]): string[] {
   return [...(ehr.diagnoses ?? []), ...(ehr.problemList?.map((p) => p.description) ?? [])];
+}
+
+function chartIcdStrings(ehr: EvaluationContext["ehr"]): string[] {
+  return (ehr.problemList ?? []).map((p) => p.icd10.trim()).filter(Boolean);
 }
 
 function asQuestion(row: PolicyThresholdRow): string {
@@ -317,13 +322,30 @@ function evaluateBoundRow(row: PolicyThresholdRow, ctx: EvaluationContext): Thre
     case "HDFC-ATTACH-CORE":
       return evalHdfcAttachCore(row, ctx);
     default:
+      if (row.chartSignals?.length) {
+        const ev = chartEvidenceScoreForRow(row, ctx.ehr, ctx.asOfDate);
+        const gaps = chartEvidenceGapsForRow(row, ctx.ehr, ctx.asOfDate);
+        const pass = ev >= 0.75;
+        const ref = row.sourceUrl ? ` Public anchor: ${row.sourceUrl}` : "";
+        return {
+          id: row.clauseRef,
+          question: asQuestion(row),
+          answer: pass ? "yes" : "no",
+          source: withClause(
+            row,
+            `Planned intervention: "${ctx.plannedProcedure}". Chart evidence score ${ev.toFixed(2)} across [${row.chartSignals.join(
+              ", ",
+            )}]. ${gaps.length ? `Missing signals: ${gaps.join(", ")}.` : "All listed signals are present on the chart."}${ref}`,
+          ),
+        };
+      }
       return {
         id: row.clauseRef,
         question: asQuestion(row),
         answer: "yes",
         source: withClause(
           row,
-          "This clause is bound for the encounter but has no automated chart signal in the prototype yet — treated as satisfied so the run can continue.",
+          `This clause is bound for this encounter but has no automated chart signal in the prototype yet — treated as satisfied so the run can continue.`,
         ),
       };
   }
@@ -336,12 +358,13 @@ function evaluateBoundRow(row: PolicyThresholdRow, ctx: EvaluationContext): Thre
 export function evaluatePolicyBankThresholds(ctx: EvaluationContext): ThresholdCheckResult[] {
   const bank = getPolicyBank(toPrototypeInsurer(ctx.insurer));
   const chartDx = chartDiagnosisStrings(ctx.ehr);
-  const bound = selectBoundThresholdRows(bank, ctx.diagnosis, ctx.plannedProcedure, chartDx);
+  const chartIcd = chartIcdStrings(ctx.ehr);
+  const bound = selectBoundThresholdRows(bank, ctx.diagnosis, ctx.plannedProcedure, chartDx, chartIcd);
   const evaluated = bound.map((row) => evaluateBoundRow(row, ctx));
   const anyNo = evaluated.some((r) => r.answer === "no");
   const gate: ThresholdCheckResult = {
     id: "t-final-gate",
-    question: "Overall — is this packet ready to move forward for a human sign-off to the insurer?",
+    question: "Overall — is this packet ready to move forward for insurer sign-off?",
     answer: anyNo ? "no" : "yes",
     source: anyNo
       ? "Not yet — one or more policy clauses bound to this encounter still read as failing against the chart."

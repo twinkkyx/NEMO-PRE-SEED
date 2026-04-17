@@ -1,8 +1,9 @@
 import type { PrototypeInsurer } from "@/lib/mock-ehr/merge-pa-form";
 import { problemListClinicalString } from "@/lib/mock-ehr/chart-problems";
 import type { EhrPatient } from "@/lib/mock-ehr/types";
+import { buildChartEvidenceRows, type ExtractedFactRow } from "@/lib/nemo-dynamic-extraction";
 
-export type ExtractedFactRow = { id: string; label: string; value: string; source: string };
+export type { ExtractedFactRow } from "@/lib/nemo-dynamic-extraction";
 
 type FormSlice = {
   diagnosis: string;
@@ -14,71 +15,42 @@ type FormSlice = {
   reasonForPa: string;
 };
 
-/** HIS/EHR extraction lines + parsing step copy — driven by chart when available. */
+export type ExtractionFromChartOpts = {
+  formOnlyFallbackRows: ExtractedFactRow[];
+  boundClauseRefs?: string[];
+};
+
+/** HIS/EHR extraction lines + parsing step copy — chart rows are built only from indexed artefacts (no procedure-template padding). */
 export function buildExtractionFromChart(
   chart: EhrPatient | null,
   form: FormSlice,
-  procedureFallback: { extractedData: ExtractedFactRow[] },
+  opts: ExtractionFromChartOpts,
 ): { extractedData: ExtractedFactRow[]; parsingLines: string[] } {
   if (!chart) {
     return {
-      extractedData: procedureFallback.extractedData,
+      extractedData: opts.formOnlyFallbackRows,
       parsingLines: parsingLinesWithoutChart(form),
     };
   }
 
-  const fromDocs = chart.documents.slice(0, 3).map((d) => ({
-    id: `e-doc-${d.id}`,
-    label: d.title,
-    value: d.summary.length > 150 ? `${d.summary.slice(0, 150)}…` : d.summary,
-    source: `${d.kind} · ${d.effectiveDate}`,
-  }));
+  const extractedData = buildChartEvidenceRows(chart, 14).slice(0, 10);
 
-  const fromLabs = chart.labs.slice(0, 2).map((l, i) => ({
-    id: `e-lab-${i}`,
-    label: l.panel,
-    value: l.impression,
-    source: `Lab · ${l.collectedAt}`,
-  }));
+  const boundLine =
+    opts.boundClauseRefs?.length
+      ? `Compiled BIND clause refs: ${opts.boundClauseRefs.join(", ")}`
+      : "BIND pass produced contextual clause refs from the insurer threshold table";
 
-  const merged: ExtractedFactRow[] = [...fromDocs, ...fromLabs];
-  const n0 = chart.specialistNotes[0];
-  if (n0) {
-    merged.push({
-      id: "e-note-0",
-      label: `${n0.specialty}: ${n0.headline}`,
-      value: n0.signed ? "Signed on chart" : "Signature pending",
-      source: `Clinical note · ${n0.dated}`,
-    });
-  }
-
-  const out: ExtractedFactRow[] = [];
-  const seen = new Set<string>();
-  for (const row of merged) {
-    if (out.length >= 5) break;
-    if (seen.has(row.label)) continue;
-    seen.add(row.label);
-    out.push(row);
-  }
-  for (const row of procedureFallback.extractedData) {
-    if (out.length >= 5) break;
-    if (seen.has(row.label)) continue;
-    seen.add(row.label);
-    out.push(row);
-  }
-
-  const ins = form.insurerName;
   const dxChart = problemListClinicalString(chart);
   const parsingLines = [
     `Patient-specific parse: ${chart.name} (${chart.age}y · ${chart.sex}) · UHID ${chart.uhid}`,
-    `Insurer lens: ${ins} — facts tagged to ${ins} clause refs from the compiled BIND rows for this encounter`,
-    `Chart working diagnoses: ${dxChart} — aligned with PA diagnosis "${form.diagnosis}" and "${form.plannedProcedure}"`,
-    `Conservative management documented: ${chart.conservativeWeeksDocumented} week(s) on chart (elective surgery gates)`,
-    `Timelines vs ${ins}: admission ${chart.admissionDate}; report dates checked against recency rules for this diagnosis`,
-    `Output: insurer-ready index for eligibility replay (trace: source document or panel per line)`,
+    `Insurer lens: ${form.insurerName} — ${boundLine}`,
+    `Chart working diagnoses: ${dxChart} — PA diagnosis "${form.diagnosis}" and "${form.plannedProcedure}"`,
+    `Indexed artefacts: ${chart.documents.length} document(s), ${chart.labs.length} lab panel(s), ${chart.specialistNotes.length} specialist note(s); conservative weeks on chart: ${chart.conservativeWeeksDocumented}`,
+    `Admission anchor ${chart.admissionDate}; chart insurer ${chart.insurerOnFile} vs PA channel ${form.insurerName}`,
+    `Output: chart-derived extraction index only (each row maps to a concrete artefact, panel, note, or coded list)`,
   ];
 
-  return { extractedData: out, parsingLines };
+  return { extractedData, parsingLines };
 }
 
 function parsingLinesWithoutChart(form: FormSlice): string[] {
@@ -87,10 +59,10 @@ function parsingLinesWithoutChart(form: FormSlice): string[] {
     form.reasonForPa.length > 110 ? `${form.reasonForPa.slice(0, 110)}…` : form.reasonForPa;
   return [
     `No mock chart matched UHID "${form.uhid}" — parsing from PA form fields only`,
-    `Insurer lens: ${ins} — sparse chart facts; generic mapping to ${ins} threshold IDs where applicable`,
+    `Insurer lens: ${ins} — sparse facts; BIND refs still derived from diagnosis + procedure text against ${ins} threshold table`,
     `Declared diagnosis "${form.diagnosis}" · planned "${form.plannedProcedure}"`,
     `Reason-for-PA: "${snippet}"`,
-    "Normalised: procedure string, free text, policy metadata — eligibility will reflect missing chart artefacts",
+    "Normalised: procedure string, free text, policy metadata — eligibility reflects missing chart artefacts",
     "Next: cross-check compares this index to compiled thresholds",
   ];
 }

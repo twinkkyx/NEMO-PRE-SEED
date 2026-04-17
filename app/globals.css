@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
+  --background: #f1f5f9;
   --foreground: #0f172a;
+  --nemo-surface: #ffffff;
+  --nemo-border: rgba(148, 163, 184, 0.35);
+  --nemo-accent: #6d28d9;
+  --nemo-accent-soft: rgba(124, 58, 237, 0.12);
 }
 
 @theme inline {
@@ -13,7 +17,12 @@
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse 120% 80% at 50% -20%, rgba(139, 92, 246, 0.09), transparent 55%),
+    radial-gradient(ellipse 90% 60% at 100% 50%, rgba(14, 165, 233, 0.06), transparent 45%),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 38%, #eef2ff 100%);
+  background-attachment: fixed;
   color: var(--foreground);
   /* If Geist variables are missing, fall back to system UI instead of dropping the whole stack */
   font-family: var(--font-sans, ui-sans-serif), ui-sans-serif, system-ui, sans-serif;
@@ -34,6 +43,124 @@ body {
 
 .nemo-flow-panel {
   animation: nemo-flow-panel 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nemo-subq-glide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes nemo-subq-glide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+.nemo-subq-glide-in-left {
+  animation: nemo-subq-glide-in-left 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nemo-subq-glide-in-right {
+  animation: nemo-subq-glide-in-right 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes nemo-card-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes nemo-chip-sheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+.nemo-premium-card {
+  animation: nemo-card-float 4.5s ease-in-out infinite;
+}
+
+.nemo-reading-chip {
+  background-size: 180% 100%;
+  animation: nemo-chip-sheen 2.2s linear infinite;
+}
+
+@keyframes nemo-metric-progress-scan {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.nemo-metric-progress-active {
+  width: 100%;
+  transform-origin: left center;
+  animation: nemo-metric-progress-scan 2.8s linear forwards;
+}
+
+/* Extraction stream: `\\` prefix + label glide in (used on cases/new NeMo flow). */
+@keyframes nemo-extraction-slash-glide {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 3px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nemo-extraction-label-glide {
+  from {
+    opacity: 0;
+    transform: translate3d(-8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nemo-extraction-heading-root {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.2em;
+}
+
+.nemo-extraction-heading-slash {
+  display: inline-block;
+  animation: nemo-extraction-slash-glide 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.nemo-extraction-heading-label {
+  display: inline-block;
+  animation: nemo-extraction-label-glide 0.58s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+  will-change: transform, opacity;
 }
 
 /* —— Mock EHR: animated demo “photos” (abstract, no PHI) —— */

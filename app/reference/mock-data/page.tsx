@@ -28,6 +28,26 @@ export default function MockDataStudioPage() {
   const [policyInsurer, setPolicyInsurer] = useState<"Star Health" | "HDFC Ergo">("Star Health");
   const [policyJson, setPolicyJson] = useState("");
 
+  const updateEhrJson = (updater: (patient: EhrPatient) => EhrPatient, successMessage: string) => {
+    setError(null);
+    setMessage(null);
+    if (!ehrJson.trim()) {
+      setError("Load a patient first, then apply quick edits.");
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(ehrJson);
+    } catch {
+      setError("EHR JSON is not valid.");
+      return;
+    }
+    const base = parsed as EhrPatient;
+    const next = updater(base);
+    setEhrJson(JSON.stringify(next, null, 2));
+    setMessage(successMessage);
+  };
+
   const hydrateClientFromDisk = useCallback(async () => {
     try {
       const res = await fetch("/api/mock/persisted-bootstrap", { credentials: "include" });
@@ -234,12 +254,16 @@ export default function MockDataStudioPage() {
   };
 
   useEffect(() => {
-    void loadEhrIndex();
+    queueMicrotask(() => {
+      void loadEhrIndex();
+    });
   }, [loadEhrIndex]);
 
   useEffect(() => {
     if (tab !== "policy") return;
-    void loadPolicy(policyInsurer);
+    queueMicrotask(() => {
+      void loadPolicy(policyInsurer);
+    });
   }, [tab, policyInsurer, loadPolicy]);
 
   return (
@@ -260,8 +284,9 @@ export default function MockDataStudioPage() {
           so restarts and git commits keep your edits. That file is not a database; it is JSON on disk for the prototype.
         </p>
         <p className="mt-2 text-xs text-slate-500">
-          Repo sources (for diffing): <code className="rounded bg-slate-100 px-1">lib/mock-ehr/core-patients.ts</code>,{" "}
-          <code className="rounded bg-slate-100 px-1">lib/mock-ehr/generated-patients.ts</code>,{" "}
+          Repo sources (for diffing): <code className="rounded bg-slate-100 px-1">lib/mock-ehr/core-patients.ts</code> (authoring
+          fixtures), <code className="rounded bg-slate-100 px-1">lib/mock-ehr/generated-patients.ts</code> (template-driven
+          fixtures),{" "}
           <code className="rounded bg-slate-100 px-1">lib/insurance-engine/policy-databank.ts</code>
         </p>
         <p className="mt-2">
@@ -376,7 +401,8 @@ export default function MockDataStudioPage() {
                   <code className="rounded bg-slate-100 px-1">UHID:</code>, <code className="rounded bg-slate-100 px-1">Age:</code>,{" "}
                   <code className="rounded bg-slate-100 px-1">Insurer on file:</code> (Star Health or HDFC Ergo), then{" "}
                   <code className="rounded bg-slate-100 px-1">Clinical notes:</code> with normal paragraphs. NeMo reads the
-                  structured chart the same way as the JSON samples in <code className="rounded bg-slate-100 px-1">core-patients.ts</code>.
+                  structured chart the same way as the hand-maintained fixtures in{" "}
+                  <code className="rounded bg-slate-100 px-1">core-patients.ts</code>.
                   Admission date must be <code className="rounded bg-slate-100 px-1">YYYY-MM-DD</code>.
                 </p>
                 <textarea
@@ -389,6 +415,140 @@ export default function MockDataStudioPage() {
             ) : (
               <>
                 <label className="block text-sm font-medium text-slate-800">EHR JSON (full patient object)</label>
+                <div className="mb-2 flex flex-wrap gap-2 rounded-lg border border-violet-200/70 bg-violet-50/60 p-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({
+                          ...p,
+                          labs: [
+                            ...(p.labs ?? []),
+                            {
+                              panel: "Custom lab panel",
+                              collectedAt: p.admissionDate,
+                              impression: "User-added lab signal for extraction behavior testing.",
+                            },
+                          ],
+                        }),
+                        "Added one lab panel row.",
+                      )
+                    }
+                    className="rounded-md border border-violet-300 bg-white px-2.5 py-1 text-xs font-medium text-violet-900 hover:bg-violet-100"
+                  >
+                    + Add lab
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({
+                          ...p,
+                          documents: [
+                            ...(p.documents ?? []),
+                            {
+                              id: `img-${Date.now()}`,
+                              kind: "CT",
+                              title: "Custom imaging report",
+                              effectiveDate: p.admissionDate,
+                              summary: "User-added imaging report for extraction behavior testing.",
+                            },
+                          ],
+                        }),
+                        "Added one imaging/report document.",
+                      )
+                    }
+                    className="rounded-md border border-violet-300 bg-white px-2.5 py-1 text-xs font-medium text-violet-900 hover:bg-violet-100"
+                  >
+                    + Add imaging/report
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({
+                          ...p,
+                          specialistNotes: [
+                            ...(p.specialistNotes ?? []),
+                            {
+                              specialty: "Clinical reviewer",
+                              dated: p.admissionDate,
+                              signed: true,
+                              headline: "User-added clinician note for extraction behavior testing.",
+                            },
+                          ],
+                        }),
+                        "Added one clinician note.",
+                      )
+                    }
+                    className="rounded-md border border-violet-300 bg-white px-2.5 py-1 text-xs font-medium text-violet-900 hover:bg-violet-100"
+                  >
+                    + Add clinician note
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({ ...p, labs: (p.labs ?? []).slice(0, -1) }),
+                        "Removed last lab row.",
+                      )
+                    }
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    - Remove last lab
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({
+                          ...p,
+                          documents: (p.documents ?? []).filter((d) => d.kind !== "CT" && d.kind !== "MRI" && d.kind !== "USG"),
+                        }),
+                        "Removed imaging documents (CT/MRI/USG).",
+                      )
+                    }
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    - Remove imaging
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({ ...p, specialistNotes: [] }),
+                        "Cleared clinician notes.",
+                      )
+                    }
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    - Clear clinician notes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({ ...p, policyNumberOnFile: `ACTIVE-${(p.policyNumberOnFile || "POLICY").replace(/^INACTIVE-/, "")}` }),
+                        "Set policy status signal to active.",
+                      )
+                    }
+                    className="rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
+                  >
+                    Policy active
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateEhrJson(
+                        (p) => ({ ...p, policyNumberOnFile: `INACTIVE-${(p.policyNumberOnFile || "POLICY").replace(/^ACTIVE-/, "")}` }),
+                        "Set policy status signal to inactive.",
+                      )
+                    }
+                    className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-900 hover:bg-rose-100"
+                  >
+                    Policy inactive
+                  </button>
+                </div>
                 <textarea
                   value={ehrJson}
                   onChange={(e) => setEhrJson(e.target.value)}

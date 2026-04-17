@@ -404,7 +404,9 @@ export function SimulatedClinicalEhr({ patient: p }: { patient: EhrPatient }) {
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedFileId(null);
+    queueMicrotask(() => {
+      setSelectedFileId(null);
+    });
   }, [p.uhid]);
 
   const activeFile = useMemo(() => {
@@ -429,7 +431,6 @@ export function SimulatedClinicalEhr({ patient: p }: { patient: EhrPatient }) {
         PACS-style key-image demos — CSS only, not real photographs or PHI. Mock laboratory reports, radiology dictations,
         scanned documents, and prescription / MAR grids. Not connected to a live EHR and not Epic, Cerner, or athenahealth.
       </p>
-
       <div className="border-b border-slate-300 bg-white px-3 py-2">
         <div className="flex flex-wrap items-start gap-3">
           <EhrAnimatedPortrait seed={p.uhid} sex={p.sex} />
@@ -499,8 +500,8 @@ export function SimulatedClinicalEhr({ patient: p }: { patient: EhrPatient }) {
         ))}
       </div>
 
-      <div className="flex max-h-[min(62vh,640px)] min-h-[300px] flex-col bg-[#e4e7ec] lg:flex-row">
-        <aside className="border-b border-slate-300 bg-[#f7f8fa] lg:w-[190px] lg:border-b-0 lg:border-r lg:border-slate-300">
+      <div className="flex max-h-[min(82vh,920px)] min-h-[min(42vh,440px)] min-h-[300px] flex-col bg-[#e4e7ec] lg:flex-row">
+        <aside className="border-b border-slate-300 bg-[#f7f8fa] lg:w-[190px] lg:shrink-0 lg:border-b-0 lg:border-r lg:border-slate-300">
           <div className="border-b border-slate-200 px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
             Chart activity
           </div>
@@ -640,7 +641,180 @@ function OverviewTab({ p, view }: { p: EhrPatient; view: ClinicalArtifactsView }
           clinical or administrative documents, and <strong>{view.prescriptions.length}</strong> active prescription(s) with MAR
           tracking.
         </p>
+        {p.encounterSummary ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Encounter narrative</h4>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-700">{p.encounterSummary}</p>
+          </div>
+        ) : null}
+        {p.heightCm != null || p.weightKg != null || p.bloodGroup || p.languagePreferred || p.codeStatus || p.patientClass ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Clinical demographics</h4>
+            <dl className="mt-2 grid gap-x-4 gap-y-1 text-[11px] text-slate-800 sm:grid-cols-2">
+              {p.heightCm != null ? (
+                <>
+                  <dt className="text-slate-500">Height</dt>
+                  <dd className="font-mono">{p.heightCm} cm</dd>
+                </>
+              ) : null}
+              {p.weightKg != null ? (
+                <>
+                  <dt className="text-slate-500">Weight</dt>
+                  <dd className="font-mono">{p.weightKg} kg</dd>
+                </>
+              ) : null}
+              {p.heightCm != null && p.weightKg != null ? (
+                <>
+                  <dt className="text-slate-500">BMI</dt>
+                  <dd className="font-mono">
+                    {(p.weightKg / Math.pow(p.heightCm / 100, 2)).toFixed(1)} kg/m²
+                  </dd>
+                </>
+              ) : null}
+              {p.bloodGroup ? (
+                <>
+                  <dt className="text-slate-500">Blood group</dt>
+                  <dd className="font-mono">{p.bloodGroup}</dd>
+                </>
+              ) : null}
+              {p.languagePreferred ? (
+                <>
+                  <dt className="text-slate-500">Language</dt>
+                  <dd>{p.languagePreferred}</dd>
+                </>
+              ) : null}
+              {p.codeStatus ? (
+                <>
+                  <dt className="text-slate-500">Code status</dt>
+                  <dd>{p.codeStatus}</dd>
+                </>
+              ) : null}
+              {p.patientClass ? (
+                <>
+                  <dt className="text-slate-500">Patient class</dt>
+                  <dd>{p.patientClass}</dd>
+                </>
+              ) : null}
+              {p.primaryCarePhysician ? (
+                <>
+                  <dt className="text-slate-500">Primary care</dt>
+                  <dd className="sm:col-span-1">{p.primaryCarePhysician}</dd>
+                </>
+              ) : null}
+            </dl>
+          </div>
+        ) : null}
+        {p.careTeam?.length ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Care team</h4>
+            <table className="mt-2 w-full text-left text-[11px] text-slate-800">
+              <thead>
+                <tr className="border-b border-slate-200 text-[10px] text-slate-500">
+                  <th className="py-1 pr-2 font-medium">Role</th>
+                  <th className="py-1 pr-2 font-medium">Name</th>
+                  <th className="py-1 font-medium">Since</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.careTeam.map((m, i) => (
+                  <tr key={`${m.role}-${i}`} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-2">{m.role}</td>
+                    <td className="py-1.5 pr-2 font-medium">{m.name}</td>
+                    <td className="py-1.5 font-mono text-slate-600">{m.since ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        {p.familyHistory?.length ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Family history</h4>
+            <ul className="mt-1 list-inside list-disc text-[11px] leading-relaxed text-slate-700">
+              {p.familyHistory.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {p.socialHistory ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Social history</h4>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-700">{p.socialHistory}</p>
+          </div>
+        ) : null}
+        {p.immunizations?.length ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Immunizations (reported)</h4>
+            <ul className="mt-1 list-inside list-disc text-[11px] leading-relaxed text-slate-700">
+              {p.immunizations.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        {p.allergies?.length ? (
+          <p className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-950">
+            <span className="font-semibold">Allergies: </span>
+            {p.allergies.join("; ")}
+          </p>
+        ) : null}
+        {p.pastMedicalHistory?.length ? (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-600">Past medical history</h4>
+            <ul className="mt-1 list-inside list-disc text-[11px] leading-relaxed text-slate-700">
+              {p.pastMedicalHistory.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </section>
+      {p.vitals?.length ? (
+        <section className="rounded border border-slate-300 bg-white p-3 shadow-sm">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">Vital signs (flow)</h3>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[420px] text-left text-[10px] text-slate-800">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500">
+                  <th className="py-1 pr-2 font-medium">Time</th>
+                  <th className="py-1 pr-2 font-medium">BP</th>
+                  <th className="py-1 pr-2 font-medium">HR</th>
+                  <th className="py-1 pr-2 font-medium">SpO₂</th>
+                  <th className="py-1 pr-2 font-medium">Temp °C</th>
+                  <th className="py-1 font-medium">RR</th>
+                </tr>
+              </thead>
+              <tbody>
+                {p.vitals.map((v, i) => (
+                  <tr key={`${v.at}-${i}`} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-2 font-mono text-slate-600">{v.at}</td>
+                    <td className="py-1.5 pr-2">{v.bp ?? "—"}</td>
+                    <td className="py-1.5 pr-2">{v.hr ?? "—"}</td>
+                    <td className="py-1.5 pr-2">{v.spo2 != null ? `${v.spo2}%` : "—"}</td>
+                    <td className="py-1.5 pr-2">{v.tempC ?? "—"}</td>
+                    <td className="py-1.5">{v.rr ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+      {p.orders?.length ? (
+        <section className="rounded border border-slate-300 bg-white p-3 shadow-sm">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">Active orders (subset)</h3>
+          <ul className="mt-2 space-y-1 text-[11px] text-slate-800">
+            {p.orders.map((o, i) => (
+              <li key={`${o.text}-${i}`} className="flex flex-wrap gap-x-2 border-b border-slate-50 pb-1 last:border-0">
+                <span className="font-medium">{o.text}</span>
+                <span className="font-mono text-slate-500">{o.orderedAt}</span>
+                {o.status ? <span className="text-slate-600">· {o.status}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -664,7 +838,12 @@ function ProblemsTab({ p }: { p: EhrPatient }) {
               <td className="px-2 py-2 font-mono text-slate-500">{i + 1}</td>
               <td className="px-2 py-2 font-mono font-semibold text-slate-900">{row.icd10}</td>
               <td className="px-2 py-2 font-medium text-slate-900">{row.description}</td>
-              <td className="px-2 py-2 text-slate-600">Active · documented this encounter</td>
+              <td className="px-2 py-2 text-slate-600">
+                {row.clinicalStatus ?? "Active · documented this encounter"}
+                {row.recordedDate ? (
+                  <span className="mt-0.5 block font-mono text-[10px] text-slate-500">Recorded {row.recordedDate}</span>
+                ) : null}
+              </td>
             </tr>
           ))}
         </tbody>

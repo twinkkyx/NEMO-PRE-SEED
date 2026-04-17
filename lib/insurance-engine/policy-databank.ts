@@ -1,6 +1,27 @@
 import { getPolicyBankOverrideRaw } from "@/lib/mock-data-runtime-overrides";
 import type { InsurerKey } from "@/lib/insurance-engine/types";
+import {
+  HDFC_ERGO_OFFICIAL_REFERENCES,
+  STAR_HEALTH_OFFICIAL_REFERENCES,
+  type PolicyOfficialReference,
+} from "@/lib/insurance-engine/insurer-public-references";
+import {
+  chartEvidenceGapsForRow,
+  chartEvidenceScoreForRow,
+} from "@/lib/insurance-engine/threshold-chart-evidence";
+import { HDFC_EXTENDED_THRESHOLDS, STAR_EXTENDED_THRESHOLDS } from "@/lib/insurance-engine/extended-thresholds";
+import { HDFC_PRIOR_AUTH_THRESHOLD_ROWS, STAR_PRIOR_AUTH_THRESHOLD_ROWS } from "@/lib/insurance-engine/prior-auth-threshold-rows";
+import {
+  VOLUME_HDFC_BOOKLETS,
+  VOLUME_HDFC_THRESHOLDS,
+  VOLUME_STAR_BOOKLETS,
+  VOLUME_STAR_THRESHOLDS,
+} from "@/lib/insurance-engine/policy-databank-volume";
+import type { PolicyThresholdRow } from "@/lib/insurance-engine/policy-row-types";
 import type { PrototypeInsurer } from "@/lib/mock-ehr/merge-pa-form";
+import type { EhrPatient } from "@/lib/mock-ehr/types";
+
+export type { PolicyChartSignal, PolicyThresholdRow } from "@/lib/insurance-engine/policy-row-types";
 
 /** Prototype ships full policy banks only for Star + HDFC; other keys fall back to Star for evaluation. */
 export function toPrototypeInsurer(insurer: InsurerKey): PrototypeInsurer {
@@ -23,20 +44,14 @@ export function hintMatchesContext(hint: string, ctxLower: string): boolean {
   return re.test(ctxLower);
 }
 
-export type PolicyThresholdRow = {
-  clauseRef: string;
-  ruleText: string;
-  /** If set, row is emphasised when context matches */
-  diagnosisHint?: string[];
-  procedureHint?: string[];
-};
-
 export type PolicyDatabankEntry = {
   insurer: PrototypeInsurer;
   rulesetId: string;
   shortTitle: string;
   /** Readable “documents” in the databank UI */
   policyBooklets: { title: string; body: string }[];
+  /** Curated links to insurer-owned pages (summaries only; no full policy reproduction). */
+  officialReferences?: PolicyOfficialReference[];
   /** Rows NeMo compiles against the selected chart */
   thresholds: PolicyThresholdRow[];
 };
@@ -62,7 +77,29 @@ export const STAR_HEALTH_POLICY_BANK: PolicyDatabankEntry = {
       title: "Cardiac surgery pathway",
       body: "CABG and valve procedures require diagnostic angiography within ninety (90) days, anaesthesia fitness, and concurrence notes from cardiology and cardiothoracic surgery on file before desk submission.",
     },
+    {
+      title: "Public cashless / claims themes (paraphrase, not full policy text)",
+      body: "Star’s public claims and cashless pages emphasise using network hospitals, keeping member identifiers aligned, and having ID, e-card, and clinical documents ready when requesting cashless support. Always confirm wording on starhealth.in before production use.",
+    },
+    {
+      title: "ICU / high-dependency extensions",
+      body: "When length of stay or level of care changes after initial authorisation, the desk expects a short amendment narrative: new clinical trigger, time-stamped vitals or scores, consultant rationale, and updated estimate lines where tariffs apply.",
+    },
+    {
+      title: "Co-morbidity and coding alignment",
+      body: "Secondary diagnoses affecting risk (diabetes, CKD, anticoagulation) should appear consistently on the PA form, discharge draft, and problem list so automated cross-checks do not flag phantom mismatches.",
+    },
+    {
+      title: "Implants, consumables, and non-payable items",
+      body: "High-cost implants and branded consumables often need explicit schedule mapping and patient counselling documentation before final sanction; generic substitution rules in the rider may apply unless corporate buy-up is on file.",
+    },
+    {
+      title: "Behavioural health & special populations (stub)",
+      body: "For geriatric delirium, obstetric emergencies, and febrile neutropenia, the packet should emphasise objective severity measures and consultant-led plans rather than nursing shorthand alone.",
+    },
+    ...VOLUME_STAR_BOOKLETS,
   ],
+  officialReferences: STAR_HEALTH_OFFICIAL_REFERENCES,
   thresholds: [
     {
       clauseRef: "SH-PA-§4.1",
@@ -139,6 +176,9 @@ export const STAR_HEALTH_POLICY_BANK: PolicyDatabankEntry = {
       clauseRef: "SH-NARR-MIN",
       ruleText: "The free-text reason for approval should read like a short paragraph, not a single heading line.",
     },
+    ...STAR_PRIOR_AUTH_THRESHOLD_ROWS,
+    ...STAR_EXTENDED_THRESHOLDS,
+    ...VOLUME_STAR_THRESHOLDS,
   ],
 };
 
@@ -164,7 +204,29 @@ export const HDFC_ERGO_POLICY_BANK: PolicyDatabankEntry = {
       title: "Emergency vs elective",
       body: "Emergency admissions require timestamped ER notes and urgency statement. Elective admissions require planned procedure string and consultant plan date aligned to admission.",
     },
+    {
+      title: "Public claim-registration themes (paraphrase)",
+      body: "HDFC Ergo’s public claim pages describe registering hospitalisation claims, typical investigation and discharge paperwork, and timing expectations for planned vs emergency care. Always verify the live PDF and web copy on hdfcergo.com.",
+    },
+    {
+      title: "Authorisation amendment & final bill bridge",
+      body: "Material changes in procedure line, implant tier, or LOS beyond the sanctioned envelope should be pre-notified with a delta estimate; final bill reconciliation references the same clause IDs as the initial PA where possible.",
+    },
+    {
+      title: "Non-medical expense exclusions (conceptual)",
+      body: "Attendant meals, convenience items, and non-clinical charges are typically carved out; the PA narrative should not bundle them into package room rent lines that would distort proportional deductions.",
+    },
+    {
+      title: "Corporate floater & endorsement hygiene",
+      body: "For floater or corporate plans, employee ID, relationship to proposer, and endorsement effective dates must match the card snapshot; HR letters are accepted only when they mirror insurer master data.",
+    },
+    {
+      title: "Diagnostics-only and packaged procedure riders",
+      body: "When a plan bundles diagnostics or day-care scopes, the desk checks that the admission type (true IPD vs observation) matches the rider; mismatched admission class is a frequent rework reason in prototype playbacks.",
+    },
+    ...VOLUME_HDFC_BOOKLETS,
   ],
+  officialReferences: HDFC_ERGO_OFFICIAL_REFERENCES,
   thresholds: [
     {
       clauseRef: "HDFC-ID-LINK",
@@ -173,7 +235,7 @@ export const HDFC_ERGO_POLICY_BANK: PolicyDatabankEntry = {
     {
       clauseRef: "HDFC-NEC-TXT",
       ruleText:
-        "The written story should say what gentler care didn’t fix, what labs or scans back up the diagnosis now, and why hospital or procedural care is the right next step — not a one-line symptom list.",
+        "The medical-necessity story must be diagnosis-specific: exact disease pathway, objective findings supporting severity, and why this planned intervention is required now. For tumor pathways, include lesion site/stage and linked histopathology or cytology findings.",
     },
     {
       clauseRef: "HDFC-PROC-MAP",
@@ -187,6 +249,9 @@ export const HDFC_ERGO_POLICY_BANK: PolicyDatabankEntry = {
       clauseRef: "HDFC-ATTACH-CORE",
       ruleText: "Core paperwork: ID, investigations, and when it’s surgical a consultant letter that backs the plan.",
     },
+    ...HDFC_PRIOR_AUTH_THRESHOLD_ROWS,
+    ...HDFC_EXTENDED_THRESHOLDS,
+    ...VOLUME_HDFC_THRESHOLDS,
   ],
 };
 
@@ -249,29 +314,118 @@ export function policyReadingLinesFromBank(
   return policyReadingLinesFromBankEntry(getPolicyBank(insurer), insurer, diagnosis, procedure);
 }
 
-function ctxMatches(row: PolicyThresholdRow, ctx: string): boolean {
-  const ctxLower = ctx.toLowerCase();
-  const dh = row.diagnosisHint;
-  const ph = row.procedureHint;
-  if (!dh?.length && !ph?.length) return true;
-  const di = dh?.some((h) => hintMatchesContext(h, ctxLower)) ?? false;
-  const pi = ph?.some((h) => hintMatchesContext(h, ctxLower)) ?? false;
-  if (dh?.length && ph?.length) return di || pi;
-  if (dh?.length) return di;
-  if (ph?.length) return pi;
-  return true;
+function icdPrefixMatchesChart(prefixes: string[], chartIcds: string[]): boolean {
+  if (!prefixes.length) return true;
+  const norm = chartIcds.map((c) => c.toUpperCase().replace(/\s/g, ""));
+  return prefixes.some((p) => {
+    const pf = p.toUpperCase().replace(/\s/g, "");
+    return norm.some((code) => code.startsWith(pf));
+  });
 }
 
-/** Rows the same “BIND” pass uses — diagnosis + procedure + chart-coded problems. */
+/** Binds when encounter text and/or ICD problem-list prefixes match the row. */
+function ctxMatchesRow(row: PolicyThresholdRow, ctxLower: string, chartIcdUpper: string[]): boolean {
+  const hasTextHints = !!(row.diagnosisHint?.length || row.procedureHint?.length);
+  const hasIcdHints = !!row.icd10PrefixHint?.length;
+  const icdOk = icdPrefixMatchesChart(row.icd10PrefixHint ?? [], chartIcdUpper);
+
+  if (!hasTextHints && !hasIcdHints) return true;
+  if (!hasTextHints) return icdOk;
+
+  const dh = row.diagnosisHint;
+  const ph = row.procedureHint;
+  const di = dh?.some((h) => hintMatchesContext(h, ctxLower)) ?? false;
+  const pi = ph?.some((h) => hintMatchesContext(h, ctxLower)) ?? false;
+  let textMatch = true;
+  if (dh?.length && ph?.length) textMatch = di || pi;
+  else if (dh?.length) textMatch = di;
+  else if (ph?.length) textMatch = pi;
+
+  if (hasIcdHints && hasTextHints) return textMatch && icdOk;
+  if (hasTextHints && !hasIcdHints) return textMatch;
+  return icdOk;
+}
+
+function selectBoundRowsFromList(
+  rows: PolicyThresholdRow[],
+  diagnosis: string,
+  procedure: string,
+  chartDiagnoses: string[],
+  chartIcd10Codes: string[],
+): PolicyThresholdRow[] {
+  const chartDx = chartDiagnoses.join(" ");
+  const ctxLower = `${diagnosis} ${procedure} ${chartDx}`.trim().toLowerCase();
+  const icds = chartIcd10Codes.map((c) => c.toUpperCase());
+  return rows.filter((row) => ctxMatchesRow(row, ctxLower, icds));
+}
+
+/** Rows the same “BIND” pass uses — diagnosis + procedure + chart problems + ICD codes. */
 export function selectBoundThresholdRows(
   bank: PolicyDatabankEntry,
   diagnosis: string,
   procedure: string,
   chartDiagnoses: string[] = [],
+  chartIcd10Codes: string[] = [],
 ): PolicyThresholdRow[] {
-  const chartDx = chartDiagnoses.join(" ");
-  const ctx = `${diagnosis} ${procedure} ${chartDx}`.trim();
-  return bank.thresholds.filter((row) => ctxMatches(row, ctx));
+  return selectBoundRowsFromList(bank.thresholds, diagnosis, procedure, chartDiagnoses, chartIcd10Codes);
+}
+
+const PRIOR_AUTH_TAG = "prior_auth";
+
+/** PA-desk subset: same binding rules, only rows tagged `prior_auth`. */
+export function selectBoundPriorAuthRows(
+  bank: PolicyDatabankEntry,
+  diagnosis: string,
+  procedure: string,
+  chartDiagnoses: string[] = [],
+  chartIcd10Codes: string[] = [],
+): PolicyThresholdRow[] {
+  const paRows = bank.thresholds.filter((r) => r.tags?.includes(PRIOR_AUTH_TAG));
+  return selectBoundRowsFromList(paRows, diagnosis, procedure, chartDiagnoses, chartIcd10Codes);
+}
+
+/**
+ * NeMo “PA desk” compile pass: insurer public themes + chart evidence on tagged rows only.
+ * Does not fetch live websites — uses curated rows and {@link CompilingChartFacts}.
+ */
+export function compilingPriorAuthLinesFromBankEntry(
+  bank: PolicyDatabankEntry,
+  insurer: PrototypeInsurer,
+  diagnosis: string,
+  procedure: string,
+  chartFacts: CompilingChartFacts,
+): string[] {
+  const asOf = chartFacts.asOfDate ?? new Date().toISOString().slice(0, 10);
+  const chartDx = chartFacts.chartDiagnoses ?? [];
+  const chartIcd = chartFacts.chartIcd10Codes ?? [];
+  const paAll = bank.thresholds.filter((r) => r.tags?.includes(PRIOR_AUTH_TAG));
+  const bound = selectBoundPriorAuthRows(bank, diagnosis, procedure, chartDx, chartIcd);
+  const ehrForWeigh = chartFacts.ehr ?? undefined;
+  const sortedBound = ehrForWeigh
+    ? [...bound].sort(
+        (a, b) =>
+          (b.weight ?? 1) * chartEvidenceScoreForRow(b, ehrForWeigh, asOf) -
+          (a.weight ?? 1) * chartEvidenceScoreForRow(a, ehrForWeigh, asOf),
+      )
+    : bound;
+  const weighLines =
+    ehrForWeigh && sortedBound.length
+      ? sortedBound.map((r) => {
+          const ev = chartEvidenceScoreForRow(r, ehrForWeigh, asOf);
+          const w = r.weight ?? 1;
+          const gaps = chartEvidenceGapsForRow(r, ehrForWeigh, asOf);
+          return `PA-WEIGH ${r.clauseRef} — chart-evidence=${ev.toFixed(2)} weight=${w}${
+            gaps.length ? ` missing=${gaps.join("+")}` : ""
+          }${r.sourceUrl ? ` ref=${r.sourceUrl}` : ""}`;
+        })
+      : sortedBound.map((r) => `PA-WEIGH ${r.clauseRef} — (no structured chart; evidence scoring skipped)`);
+  return [
+    `Prior-authorisation desk pack (${insurer}) — ${sortedBound.length} of ${paAll.length} PA-tagged rows bind to diagnosis + procedure + chart text + ICD context.`,
+    `Official reference index: ${bank.officialReferences?.length ?? 0} curated public URLs on file for this insurer (breadth).`,
+    ...sortedBound.map((r) => `PA-BIND ${r.clauseRef} — ${r.ruleText}${r.sourceUrl ? ` [${r.sourceUrl}]` : ""}`),
+    ...weighLines,
+    "PA serialisation: ordered checklist merged with clinical threshold pass for eligibility desk…",
+  ];
 }
 
 export type CompilingChartFacts = {
@@ -282,6 +436,11 @@ export type CompilingChartFacts = {
   age?: number;
   uhid?: string;
   chartDiagnoses?: string[];
+  chartIcd10Codes?: string[];
+  /** Anchor date for imaging recency scoring (ISO yyyy-mm-dd). */
+  asOfDate?: string;
+  /** Full chart when available so NeMo can emit WEIGH lines against structured signals. */
+  ehr?: EhrPatient | null;
 };
 
 /** Dynamic lines for “Compiling insurer thresholds” — explicit policy bank (e.g. server-fetched). */
@@ -293,7 +452,14 @@ export function compilingLinesFromBankEntry(
   chartFacts: CompilingChartFacts,
 ): string[] {
   const b = bank;
-  const bound = selectBoundThresholdRows(bank, diagnosis, procedure, chartFacts.chartDiagnoses ?? []);
+  const asOf = chartFacts.asOfDate ?? new Date().toISOString().slice(0, 10);
+  const bound = selectBoundThresholdRows(
+    bank,
+    diagnosis,
+    procedure,
+    chartFacts.chartDiagnoses ?? [],
+    chartFacts.chartIcd10Codes ?? [],
+  );
   const encounter =
     chartFacts.patientName && chartFacts.uhid
       ? [
@@ -302,12 +468,27 @@ export function compilingLinesFromBankEntry(
           } · ${chartFacts.uhid} · active insurer ${insurer} only`,
         ]
       : [`Encounter: form-only or unknown chart · active insurer ${insurer} only`];
+  const ehrForWeigh = chartFacts.ehr ?? undefined;
+  const weighLines = ehrForWeigh
+    ? bound.map((r) => {
+        const ev = chartEvidenceScoreForRow(r, ehrForWeigh, asOf);
+        const w = r.weight ?? 1;
+        const gaps = chartEvidenceGapsForRow(r, ehrForWeigh, asOf);
+        return `WEIGH ${r.clauseRef} — chart-evidence=${ev.toFixed(2)} weight=${w}${
+          gaps.length ? ` missing=${gaps.join("+")}` : ""
+        }`;
+      })
+    : [];
   return [
     `Threshold compile scoped to ${insurer} ruleset ${b.rulesetId} — other insurers' tables not evaluated.`,
     ...encounter,
-    `Compiling: ${bound.length} of ${b.thresholds.length} rows from ${b.rulesetId} bind to this patient + diagnosis + procedure context`,
+    `Compiling: ${bound.length} of ${b.thresholds.length} rows from ${b.rulesetId} bind to this patient + diagnosis + procedure + ICD context`,
     `Chart facts: ${chartFacts.docCount} documents, ${chartFacts.labCount} lab rows, admission ${chartFacts.admissionDate}`,
+    ...(chartFacts.chartIcd10Codes?.length
+      ? [`ICD-10 on chart: ${chartFacts.chartIcd10Codes.join(", ")}`]
+      : []),
     ...bound.map((r) => `BIND ${r.clauseRef} — ${r.ruleText}`),
+    ...weighLines,
     "Serialising ordered checklist for eligibility cross-check pass…",
   ];
 }

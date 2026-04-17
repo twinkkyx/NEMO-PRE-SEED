@@ -412,6 +412,25 @@ export function ehrPatientToPlainChart(p: EhrPatient): string {
     ``,
     dx,
     ``,
+    ...(p.allergies?.length ? [`Allergies: ${p.allergies.join("; ")}`, ``] : []),
+    ...(p.pastMedicalHistory?.length
+      ? [`Past medical history:`, ...p.pastMedicalHistory.map((h) => `- ${h}`), ``]
+      : []),
+    ...(p.encounterSummary ? [`Encounter summary: ${p.encounterSummary}`, ``] : []),
+    ...(p.heightCm != null && p.weightKg != null
+      ? [`Anthropometrics: ${p.heightCm} cm · ${p.weightKg} kg · BMI ${(p.weightKg / Math.pow(p.heightCm / 100, 2)).toFixed(1)}`, ``]
+      : []),
+    ...(p.bloodGroup ? [`Blood group: ${p.bloodGroup}`, ``] : []),
+    ...(p.languagePreferred ? [`Preferred language: ${p.languagePreferred}`, ``] : []),
+    ...(p.codeStatus ? [`Code status: ${p.codeStatus}`, ``] : []),
+    ...(p.patientClass ? [`Patient class: ${p.patientClass}`, ``] : []),
+    ...(p.primaryCarePhysician ? [`Primary care physician: ${p.primaryCarePhysician}`, ``] : []),
+    ...(p.careTeam?.length
+      ? ["Care team:", ...p.careTeam.map((m) => `- ${m.role}: ${m.name}${m.since ? ` (since ${m.since})` : ""}`), ``]
+      : []),
+    ...(p.familyHistory?.length ? ["Family history:", ...p.familyHistory.map((f) => `- ${f}`), ``] : []),
+    ...(p.socialHistory ? [`Social history: ${p.socialHistory}`, ``] : []),
+    ...(p.immunizations?.length ? ["Immunizations:", ...p.immunizations.map((x) => `- ${x}`), ``] : []),
     `Conservative weeks documented: ${p.conservativeWeeksDocumented}`,
     ``,
     `ICD-10 problem list:`,

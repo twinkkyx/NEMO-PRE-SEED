@@ -1,7 +1,10 @@
 import type { EhrPatient } from "@/lib/mock-ehr/types";
 
-/** Hand-authored anchor charts — referenced in demos and tests. */
-export const CORE_EHR_PATIENTS: EhrPatient[] = [
+/**
+ * Hand-authored mock inpatient charts. Same schema and validation as procedural fixtures;
+ * there is no privileged “core” cohort — the catalog merges all sources and sorts by name in `records.ts`.
+ */
+export const MOCK_EHR_AUTHORING_FIXTURES: EhrPatient[] = [
   {
     mrn: "CGH-IPD-44102",
     uhid: "UHID-CH-8821",
@@ -19,12 +22,34 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
     policyNumberOnFile: "STAR-IND-PA-22819",
     attendingPhysician: "Dr. Meera Iyer",
     conservativeWeeksDocumented: 6,
+    allergies: ["NKDA"],
+    pastMedicalHistory: ["Type 2 diabetes mellitus × 8 years", "Hypothyroidism — levothyroxine 75 mcg", "Laparoscopic sterilisation 2019"],
+    encounterSummary:
+      "43y woman admitted for elective laparoscopic cholecystectomy after documented biliary colic; T2DM on oral agents with last HbA1c 6.8%; pre-op labs acceptable; cardiopulmonary exam unremarkable; plan OT tomorrow pending anaesthesia clearance.",
+    vitals: [
+      { at: "2026-04-08T18:00:00", bp: "128/78", hr: 76, spo2: 98, tempC: 36.7, rr: 16 },
+      { at: "2026-04-09T08:00:00", bp: "130/80", hr: 74, spo2: 99, tempC: 36.6, rr: 16 },
+      { at: "2026-04-09T14:00:00", bp: "132/82", hr: 78, spo2: 98, tempC: 36.8, rr: 17 },
+      { at: "2026-04-10T07:30:00", bp: "126/76", hr: 72, spo2: 98, tempC: 36.5, rr: 15 },
+    ],
+    medications: [
+      { name: "Metformin", route: "PO", dose: "500 mg BD", started: "2026-04-08", status: "held" },
+      { name: "Paracetamol", route: "PO", dose: "500 mg PRN", started: "2026-04-09", status: "active" },
+      { name: "Ceftriaxone", route: "IV", dose: "1 g pre-op", started: "2026-04-10", status: "active" },
+    ],
+    orders: [
+      { text: "NPO from midnight — lap chole", orderedAt: "2026-04-09", status: "active" },
+      { text: "Pre-anaesthesia assessment + fitness certificate", orderedAt: "2026-04-09", status: "completed" },
+      { text: "Surgical consent — laparoscopic cholecystectomy", orderedAt: "2026-04-09", status: "signed" },
+      { text: "HbA1c on file + peri-op VTE prophylaxis per protocol", orderedAt: "2026-04-08", status: "completed" },
+      { text: "Insulin sliding scale while NPO (DM)", orderedAt: "2026-04-09", status: "active" },
+    ],
     documents: [
       {
         id: "d-usg-1",
         kind: "USG",
         title: "Abdominal ultrasound",
-        effectiveDate: "2026-04-09",
+        effectiveDate: "2026-03-08",
         summary: "Gallbladder wall thickening with multiple calculi; no CBD dilatation.",
       },
       {
@@ -49,11 +74,25 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         summary: "Aadhaar on file — name matches registration.",
       },
       {
-        id: "d-card-1",
-        kind: "INSURANCE_CARD",
-        title: "e-card snapshot",
-        effectiveDate: "2026-04-08",
-        summary: "Star Health cashless card — policy STAR-IND-PA-22819 active window.",
+        id: "d-anes-1",
+        kind: "ANESTHESIA_FITNESS",
+        title: "Pre-anaesthesia fitness",
+        effectiveDate: "2026-04-10",
+        summary: "ASA II; airway Mallampati II; cleared for laparoscopic procedure under GA.",
+      },
+      {
+        id: "d-ct-1",
+        kind: "CT",
+        title: "CT abdomen (non-contrast) — stone protocol",
+        effectiveDate: "2026-03-08",
+        summary: "No CBD stone; GB wall thickening correlates with USG; incidental simple renal cyst L kidney.",
+      },
+      {
+        id: "d-med-1",
+        kind: "CARDIOLOGY_NOTE",
+        title: "Internal medicine / cardiology pre-op clearance",
+        effectiveDate: "2026-04-09",
+        summary: "T2DM controlled; no active cardiac symptoms; exercise tolerance good; proceed from medical standpoint.",
       },
     ],
     labs: [
@@ -62,6 +101,11 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         collectedAt: "2026-04-09",
         impression: "Within acceptable limits for elective laparoscopic surgery.",
       },
+      {
+        panel: "Coagulation + HbA1c",
+        collectedAt: "2026-04-09",
+        impression: "PT/INR normal; HbA1c 6.8% — peri-op glucose plan documented.",
+      },
     ],
     specialistNotes: [
       {
@@ -69,6 +113,12 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         dated: "2026-04-10",
         signed: true,
         headline: "Plan: lap chole after optimisation of sugars.",
+      },
+      {
+        specialty: "Endocrinology",
+        dated: "2026-04-09",
+        signed: true,
+        headline: "Peri-op DM: hold metformin day of surgery; basal-bolus if needed.",
       },
     ],
   },
@@ -89,20 +139,63 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
     policyNumberOnFile: "STAR-COR-99102",
     attendingPhysician: "Dr. Arvind Menon",
     conservativeWeeksDocumented: 8,
+    allergies: ["Penicillin — rash"],
+    pastMedicalHistory: ["Dyslipidaemia", "Hypertension × 12y", "Former smoker (quit 2018)", "PCI to LAD 2019"],
+    encounterSummary:
+      "61y man with triple-vessel CAD and CCS III angina; recent diagnostic angio March 2026; LVEF 42% on echo; renal function borderline — hydration protocol; cardiology and CTVS aligned on CABG candidacy; awaiting insurer authorisation for surgery.",
+    vitals: [
+      { at: "2026-04-06T10:00:00", bp: "142/86", hr: 68, spo2: 96, tempC: 36.8, rr: 18 },
+      { at: "2026-04-06T22:00:00", bp: "136/80", hr: 66, spo2: 97, tempC: 36.6, rr: 16 },
+      { at: "2026-04-07T06:00:00", bp: "138/82", hr: 64, spo2: 97, tempC: 36.7, rr: 16 },
+    ],
+    medications: [
+      { name: "Aspirin", route: "PO", dose: "75 mg OD", started: "2026-04-06", status: "active" },
+      { name: "Atorvastatin", route: "PO", dose: "40 mg ON", started: "2026-04-06", status: "active" },
+      { name: "Metoprolol succinate", route: "PO", dose: "25 mg OD", started: "2026-04-06", status: "active" },
+      { name: "Isosorbide mononitrate", route: "PO", dose: "20 mg BD", started: "2026-04-06", status: "active" },
+    ],
+    orders: [
+      { text: "Serial troponin — q8h x3 (ruled out ACS)", orderedAt: "2026-04-06", status: "completed" },
+      { text: "Renal panel + strict I/O", orderedAt: "2026-04-06", status: "active" },
+      { text: "Cardiac surgery counselling + estimated cost worksheet", orderedAt: "2026-04-07", status: "active" },
+      { text: "Pre-op MUGA or echo if anthracycline — N/A; anaesthesia consult", orderedAt: "2026-04-07", status: "scheduled" },
+      { text: "Insurer PA package — CABG + anticipated LOS 7–9 d", orderedAt: "2026-04-07", status: "active" },
+    ],
     documents: [
-      {
-        id: "d-angio-1",
-        kind: "ANGIOGRAPHY",
-        title: "Diagnostic coronary angiography",
-        effectiveDate: "2026-03-22",
-        summary: "Three-vessel disease; LAD critical stenosis; SYNTAX intermediate.",
-      },
       {
         id: "d-echo-1",
         kind: "ECHO",
         title: "Transthoracic echo",
         effectiveDate: "2026-04-05",
         summary: "LVEF 42%; regional wall motion abnormality; no acute failure.",
+      },
+      {
+        id: "d-id-cad",
+        kind: "ID_PROOF",
+        title: "Government ID",
+        effectiveDate: "2026-04-06",
+        summary: "Photo ID verified; demographics match registration.",
+      },
+      {
+        id: "d-card-cad",
+        kind: "INSURANCE_CARD",
+        title: "Star Health e-card",
+        effectiveDate: "2026-04-06",
+        summary: "Corporate policy STAR-COR-99102 — cashless eligibility query initiated.",
+      },
+      {
+        id: "d-cardio-note",
+        kind: "CARDIOLOGY_NOTE",
+        title: "Cardiology inpatient summary",
+        effectiveDate: "2026-04-07",
+        summary: "CCS III on GDMT; SYNTAX intermediate; shared decision for CABG over PCI for multivessel disease.",
+      },
+      {
+        id: "d-anes-cad",
+        kind: "ANESTHESIA_FITNESS",
+        title: "Pre-operative anaesthesia risk note",
+        effectiveDate: "2026-04-08",
+        summary: "ASA III; optimised on GDMT; high-risk cardiac surgery — long OT and blood product standby discussed.",
       },
     ],
     labs: [
@@ -111,12 +204,17 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         collectedAt: "2026-04-07",
         impression: "Creatinine borderline; acceptable with hydration protocol.",
       },
+      {
+        panel: "BNP + troponin I + lipid panel",
+        collectedAt: "2026-04-06",
+        impression: "TnI negative x3; BNP 420; LDL 68 on statin.",
+      },
     ],
     specialistNotes: [
       {
         specialty: "Cardiology",
         dated: "2026-04-07",
-        signed: true,
+        signed: false,
         headline: "Referral to CTVS for CABG evaluation.",
       },
       {
@@ -141,12 +239,38 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
     policyNumberOnFile: "HDFC-H-778821",
     attendingPhysician: "Dr. Priya Nambiar",
     conservativeWeeksDocumented: 0,
+    allergies: ["NKDA"],
+    pastMedicalHistory: ["Nil significant prior to this admission"],
+    encounterSummary:
+      "22y man in ER with classic acute appendicitis on imaging; inflammatory labs elevated; haemodynamically stable; surgical team recommends emergency lap appendectomy; insurer card on file — photo ID not scanned in chart.",
+    vitals: [
+      { at: "2026-04-10T14:10:00", bp: "118/72", hr: 98, spo2: 99, tempC: 38.1, rr: 20 },
+      { at: "2026-04-10T15:00:00", bp: "116/70", hr: 102, spo2: 99, tempC: 38.3, rr: 22 },
+    ],
+    medications: [
+      { name: "IV crystalloids", route: "IV", dose: "RL bolus + maintenance", started: "2026-04-10", status: "active" },
+      { name: "Ceftriaxone + metronidazole", route: "IV", dose: "per protocol", started: "2026-04-10", status: "active" },
+      { name: "Paracetamol IV", route: "IV", dose: "1 g", started: "2026-04-10", status: "active" },
+    ],
+    orders: [
+      { text: "Surgical booking — emergency lap appendectomy", orderedAt: "2026-04-10", status: "active" },
+      { text: "Fasting + pre-op checklist", orderedAt: "2026-04-10", status: "active" },
+      { text: "Blood cultures ×2 + lactate serial", orderedAt: "2026-04-10", status: "completed" },
+      { text: "Surgical safety checklist + WHO sign-in", orderedAt: "2026-04-10", status: "active" },
+    ],
     documents: [
+      {
+        id: "d-ct-app",
+        kind: "CT",
+        title: "CT abdomen/pelvis with contrast",
+        effectiveDate: "2026-04-10",
+        summary: "Appendix distended 10 mm with peri-appendiceal fat stranding; no free perforation; appendix USG correlation.",
+      },
       {
         id: "d-usg-2",
         kind: "USG",
         title: "Focused appendix ultrasound",
-        effectiveDate: "2026-04-10",
+        effectiveDate: "2026-02-14",
         summary: "Non-compressible appendix 9 mm with surrounding fluid — consistent with acute appendicitis.",
       },
       {
@@ -170,6 +294,11 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         collectedAt: "2026-04-10",
         impression: "Inflammatory response; no acute kidney injury.",
       },
+      {
+        panel: "Venous blood gas + lactate",
+        collectedAt: "2026-04-10",
+        impression: "Lactate 1.4 mmol/L; pH 7.41; base excess −1.",
+      },
     ],
     specialistNotes: [
       {
@@ -177,6 +306,12 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
         dated: "2026-04-10",
         signed: true,
         headline: "To OT for lap appendectomy.",
+      },
+      {
+        specialty: "Emergency medicine",
+        dated: "2026-04-10",
+        signed: true,
+        headline: "Alvarado score high; surgical consult agreed; IV antibiotics pre-op per protocol.",
       },
     ],
   },
@@ -194,6 +329,12 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
     policyNumberOnFile: "STAR-IND-PA-00001",
     attendingPhysician: "Dr. Test Singh",
     conservativeWeeksDocumented: 1,
+    encounterSummary:
+      "55y man admitted for elective gallstone pathway; chart intentionally thin for PA gap-testing — imaging outside recency window and no specialist signed note.",
+    vitals: [{ at: "2026-04-01T09:00:00", bp: "138/84", hr: 82, spo2: 97, tempC: 36.9, rr: 18 }],
+    orders: [
+      { text: "Repeat USG + surgical consult when patient returns", orderedAt: "2026-04-01", status: "pending" },
+    ],
     documents: [
       {
         id: "d-usg-old",
@@ -211,5 +352,352 @@ export const CORE_EHR_PATIENTS: EhrPatient[] = [
       },
     ],
     specialistNotes: [],
+  },
+  {
+    mrn: "CGH-ICU-77102",
+    uhid: "UHID-SEP-9911",
+    name: "Vasanthi Krishnamoorthy",
+    age: 67,
+    sex: "Female",
+    ward: "Medical ICU — Bed 4",
+    admissionDate: "2026-04-09",
+    diagnoses: ["Severe sepsis — pneumonia focus", "Acute hypoxic respiratory failure", "Type 2 diabetes mellitus"],
+    problemList: [
+      { icd10: "A41.9", description: "Sepsis, unspecified organism" },
+      { icd10: "J18.9", description: "Pneumonia, unspecified organism" },
+      { icd10: "J96.01", description: "Acute respiratory failure with hypoxia" },
+      { icd10: "E11.9", description: "Type 2 diabetes mellitus without complications" },
+    ],
+    insurerOnFile: "Star Health",
+    policyNumberOnFile: "STAR-SEN-88401",
+    attendingPhysician: "Dr. K. Subramanian",
+    conservativeWeeksDocumented: 0,
+    allergies: ["Sulfa drugs — rash"],
+    pastMedicalHistory: ["T2DM × 15y", "CKD stage 3a", "Remote breast cancer — remission"],
+    encounterSummary:
+      "67y woman transferred from ward with septic shock from presumed CAP; noradrenaline weaning; broad-spectrum antibiotics day 2; PaO₂/FiO₂ improved on HFNC; ID and insurer card verified; MICU daily goals sheet active.",
+    vitals: [
+      { at: "2026-04-09T02:00:00", bp: "88/52", hr: 118, spo2: 88, tempC: 39.2, rr: 28 },
+      { at: "2026-04-09T14:00:00", bp: "102/64", hr: 102, spo2: 93, tempC: 38.4, rr: 24 },
+      { at: "2026-04-10T08:00:00", bp: "118/72", hr: 88, spo2: 96, tempC: 37.6, rr: 22 },
+    ],
+    medications: [
+      { name: "Noradrenaline", route: "IV", dose: "0.08 mcg/kg/min", started: "2026-04-09", status: "held" },
+      { name: "Meropenem", route: "IV", dose: "1 g TDS", started: "2026-04-09", status: "active" },
+      { name: "Azithromycin", route: "IV", dose: "500 mg OD", started: "2026-04-09", status: "active" },
+      { name: "Insulin aspart (scalable)", route: "SC", dose: "per sliding scale", started: "2026-04-09", status: "active" },
+    ],
+    orders: [
+      { text: "Blood cultures ×2 prior to antibiotics — obtained", orderedAt: "2026-04-09", status: "completed" },
+      { text: "CXR + HRCT chest when stable", orderedAt: "2026-04-09", status: "completed" },
+      { text: "HFNC weaning protocol + SBT when ready", orderedAt: "2026-04-10", status: "active" },
+      { text: "Insurer intimation — ICU LOS extension", orderedAt: "2026-04-10", status: "active" },
+    ],
+    documents: [
+      {
+        id: "d-sep-id",
+        kind: "ID_PROOF",
+        title: "Photo ID",
+        effectiveDate: "2026-04-09",
+        summary: "Aadhaar verified; next of kin contact on file.",
+      },
+      {
+        id: "d-sep-card",
+        kind: "INSURANCE_CARD",
+        title: "Star Health senior policy card",
+        effectiveDate: "2026-04-09",
+        summary: "STAR-SEN-88401 — senior citizen plan; co-pay rider per schedule.",
+      },
+      {
+        id: "d-sep-cxr",
+        kind: "CT",
+        title: "HRCT thorax",
+        effectiveDate: "2026-04-09",
+        summary: "Bilateral ground-glass and consolidation R>L; no PE.",
+      },
+      {
+        id: "d-sep-labpdf",
+        kind: "LAB_PANEL",
+        title: "Sepsis panel bundle",
+        effectiveDate: "2026-04-09",
+        summary: "WBC 18.2, PCT 4.1, lactate peak 3.2 now 1.1; creatinine 1.35.",
+      },
+    ],
+    labs: [
+      {
+        panel: "Lactate + ABG + procalcitonin",
+        collectedAt: "2026-03-01",
+        impression: "Initial lactate elevated; improving with resuscitation (intentionally wrong collection date vs admission).",
+      },
+      {
+        panel: "CBC + CRP + renal + LFT",
+        collectedAt: "2026-04-10",
+        impression: "WBC trending down; CRP 140 from 220; LFT stable.",
+      },
+    ],
+    specialistNotes: [
+      {
+        specialty: "Critical care",
+        dated: "2026-04-09",
+        signed: true,
+        headline: "Septic shock — source control not surgical; antibiotics per protocol.",
+      },
+      {
+        specialty: "Pulmonology",
+        dated: "2026-04-10",
+        signed: true,
+        headline: "HFNC; avoid intubation if possible; repeat imaging if worsening.",
+      },
+    ],
+  },
+  {
+    mrn: "CGH-RES-66033",
+    uhid: "UHDFC-PE-2211",
+    name: "Daniel Thomas",
+    age: 54,
+    sex: "Male",
+    ward: "Respiratory high-dependency",
+    admissionDate: "2026-04-07",
+    diagnoses: ["Acute pulmonary embolism", "Deep vein thrombosis left lower limb", "Hypertension"],
+    problemList: [
+      { icd10: "I26.99", description: "Pulmonary embolism without acute cor pulmonale" },
+      { icd10: "I80.202", description: "Acute embolism and thrombosis of unspecified deep veins of left lower extremity" },
+      { icd10: "I10", description: "Essential (primary) hypertension" },
+    ],
+    insurerOnFile: "HDFC Ergo",
+    policyNumberOnFile: "HDFC-RES-55102",
+    attendingPhysician: "Dr. S. Chacko",
+    conservativeWeeksDocumented: 0,
+    allergies: ["NKDA"],
+    pastMedicalHistory: ["Hypertension", "Obesity BMI 34"],
+    encounterSummary:
+      "54y man with acute PE and ipsilateral DVT on therapeutic anticoagulation; haemodynamically stable; cardiopulmonary exercise tolerance limited; insurer documentation for extended stay filed.",
+    vitals: [
+      { at: "2026-04-07T11:00:00", bp: "132/78", hr: 96, spo2: 94, tempC: 37.1, rr: 20 },
+      { at: "2026-04-08T08:00:00", bp: "128/76", hr: 78, spo2: 96, tempC: 36.9, rr: 18 },
+    ],
+    medications: [
+      { name: "Enoxaparin", route: "SC", dose: "1 mg/kg BD", started: "2026-04-07", status: "active" },
+      { name: "Apixaban", route: "PO", dose: "5 mg BD (after overlap)", started: "2026-04-09", status: "active" },
+      { name: "Amlodipine", route: "PO", dose: "5 mg OD", started: "2026-04-07", status: "active" },
+    ],
+    orders: [
+      { text: "CT pulmonary angiography", orderedAt: "2026-04-07", status: "completed" },
+      { text: "Lower limb venous duplex", orderedAt: "2026-04-07", status: "completed" },
+      { text: "Therapeutic anticoagulation + bleeding precautions", orderedAt: "2026-04-07", status: "active" },
+    ],
+    documents: [
+      {
+        id: "d-pe-card",
+        kind: "INSURANCE_CARD",
+        title: "HDFC Ergo card",
+        effectiveDate: "2026-04-07",
+        summary: "HDFC-RES-55102 active.",
+      },
+      {
+        id: "d-pe-cta",
+        kind: "CT",
+        title: "CTPA",
+        effectiveDate: "2026-04-07",
+        summary: "Segmental PE R lower lobe; RV:LV ratio borderline.",
+      },
+      {
+        id: "d-pe-lab",
+        kind: "LAB_PANEL",
+        title: "D-dimer + troponin",
+        effectiveDate: "2026-04-07",
+        summary: "D-dimer markedly elevated; troponin negative.",
+      },
+    ],
+    labs: [
+      {
+        panel: "Coagulation + D-dimer",
+        collectedAt: "2026-04-07",
+        impression: "Anticoagulation therapeutic range per anti-Xa when on LMWH.",
+      },
+    ],
+    specialistNotes: [
+      {
+        specialty: "Pulmonology",
+        dated: "2026-04-07",
+        signed: true,
+        headline: "PE with DVT — therapeutic AC; risk stratification intermediate-low.",
+      },
+    ],
+  },
+  {
+    mrn: "CGH-GI-88021",
+    uhid: "UHID-GIB-7722",
+    name: "Mohammed Rafeeq",
+    age: 58,
+    sex: "Male",
+    ward: "Gastroenterology HDU",
+    admissionDate: "2026-04-05",
+    diagnoses: ["Acute variceal upper GI bleed", "Alcoholic liver disease", "Acute kidney injury"],
+    problemList: [
+      { icd10: "I85.01", description: "Bleeding esophageal varices" },
+      { icd10: "K70.30", description: "Alcoholic cirrhosis of liver without ascites" },
+      { icd10: "N17.9", description: "Acute kidney failure, unspecified" },
+    ],
+    insurerOnFile: "Star Health",
+    policyNumberOnFile: "STAR-GI-22001",
+    attendingPhysician: "Dr. J. Kurien",
+    conservativeWeeksDocumented: 0,
+    allergies: ["NSAIDs — avoided"],
+    pastMedicalHistory: ["Alcohol use disorder — in counselling", "Prior hospitalisation for ascites 2025"],
+    encounterSummary:
+      "58y man with haematemesis and hypotension; band ligation + octreotide; blood transfusion 4 units; creatinine rose with ATN picture; ICU step-down to HDU; insurer package updated for endoscopy and ICU charges.",
+    vitals: [
+      { at: "2026-04-05T04:00:00", bp: "86/48", hr: 112, spo2: 95, tempC: 36.5, rr: 22 },
+      { at: "2026-04-06T10:00:00", bp: "108/62", hr: 88, spo2: 98, tempC: 36.8, rr: 18 },
+    ],
+    medications: [
+      { name: "Terlipressin", route: "IV", dose: "2 mg q4h", started: "2026-04-05", status: "stopped" },
+      { name: "Octreotide", route: "IV", dose: "50 mcg bolus then infusion", started: "2026-04-05", status: "active" },
+      { name: "Pantoprazole", route: "IV", dose: "80 mg bolus then 8 mg/h", started: "2026-04-05", status: "active" },
+    ],
+    orders: [
+      { text: "Urgent OGD + band ligation", orderedAt: "2026-04-05", status: "completed" },
+      { text: "Packed red cells + FFP per massive transfusion protocol", orderedAt: "2026-04-05", status: "completed" },
+      { text: "Strict fluid balance + daily creatinine", orderedAt: "2026-04-05", status: "active" },
+    ],
+    documents: [
+      {
+        id: "d-gib-id",
+        kind: "ID_PROOF",
+        title: "Photo ID",
+        effectiveDate: "2026-04-05",
+        summary: "Verified.",
+      },
+      {
+        id: "d-gib-card",
+        kind: "INSURANCE_CARD",
+        title: "Star Health card",
+        effectiveDate: "2026-04-05",
+        summary: "STAR-GI-22001.",
+      },
+      {
+        id: "d-gib-endo",
+        kind: "SURGEON_NOTE",
+        title: "Therapeutic endoscopy report (OGD)",
+        effectiveDate: "2026-04-05",
+        summary: "Large oesophageal varices with stigmata; banding performed; no active spurting at end.",
+      },
+    ],
+    labs: [
+      {
+        panel: "FBC + coag + renal + LFT",
+        collectedAt: "2026-04-05",
+        impression: "Hb nadir 6.8 g/dL; INR 1.9; bilirubin 3.1; creatinine 2.1.",
+      },
+      {
+        panel: "Venous ammonia + lactate",
+        collectedAt: "2026-04-06",
+        impression: "Ammonia borderline; lactate normalising.",
+      },
+    ],
+    specialistNotes: [
+      {
+        specialty: "Gastroenterology",
+        dated: "2026-04-05",
+        signed: true,
+        headline: "Variceal bleed — band ligation; consider TIPS if rebleed.",
+      },
+    ],
+  },
+  {
+    mrn: "CGH-ORT-11009",
+    uhid: "UHID-TKA-3311",
+    name: "Lakshmi Devi",
+    age: 69,
+    sex: "Female",
+    ward: "Orthopaedics — Ward H",
+    admissionDate: "2026-04-04",
+    diagnoses: ["Primary osteoarthritis bilateral knees", "Hypertension", "Hypothyroidism"],
+    problemList: [
+      { icd10: "M17.0", description: "Bilateral primary osteoarthritis of knee" },
+      { icd10: "I10", description: "Essential (primary) hypertension" },
+      { icd10: "E03.9", description: "Hypothyroidism, unspecified" },
+    ],
+    insurerOnFile: "Star Health",
+    policyNumberOnFile: "STAR-ORT-66100",
+    attendingPhysician: "Dr. R. Venkat",
+    conservativeWeeksDocumented: 12,
+    allergies: ["Codeine — nausea"],
+    pastMedicalHistory: ["TKA right 2012 (other hospital)", "Hypothyroid on levothyroxine 100 mcg"],
+    encounterSummary:
+      "69y woman for elective left total knee arthroplasty after failed conservative care including injections and brace; cardiology clearance obtained; pre-op anaesthesia fitness on file; Star policy orthopaedic rider active.",
+    vitals: [
+      { at: "2026-04-04T07:00:00", bp: "146/82", hr: 68, spo2: 98, tempC: 36.6, rr: 16 },
+      { at: "2026-04-05T07:00:00", bp: "138/78", hr: 70, spo2: 99, tempC: 36.5, rr: 16 },
+    ],
+    medications: [
+      { name: "Levothyroxine", route: "PO", dose: "100 mcg fasting", started: "2026-04-04", status: "active" },
+      { name: "Amlodipine", route: "PO", dose: "5 mg OD", started: "2026-04-04", status: "active" },
+      { name: "Enoxaparin", route: "SC", dose: "40 mg OD VTE prophylaxis", started: "2026-04-05", status: "active" },
+    ],
+    orders: [
+      { text: "Left TKA — consent + implant sizing", orderedAt: "2026-04-04", status: "signed" },
+      { text: "Pre-op Hb optimisation + cell saver standby", orderedAt: "2026-04-04", status: "active" },
+      { text: "Physiotherapy post-op pathway", orderedAt: "2026-04-04", status: "active" },
+    ],
+    documents: [
+      {
+        id: "d-tka-id",
+        kind: "ID_PROOF",
+        title: "ID",
+        effectiveDate: "2026-04-04",
+        summary: "Verified.",
+      },
+      {
+        id: "d-tka-card",
+        kind: "INSURANCE_CARD",
+        title: "Insurance card",
+        effectiveDate: "2026-04-04",
+        summary: "STAR-ORT-66100 — orthopaedic surgical benefit.",
+      },
+      {
+        id: "d-tka-xr",
+        kind: "MRI",
+        title: "MRI knee left",
+        effectiveDate: "2026-03-28",
+        summary: "Tricompartmental OA; bone oedema patella; no loose body.",
+      },
+      {
+        id: "d-tka-note",
+        kind: "SURGEON_NOTE",
+        title: "Orthopaedic pre-op",
+        effectiveDate: "2026-04-03",
+        summary: "Elective left TKA; risks discussed; consent signed.",
+      },
+      {
+        id: "d-tka-anes",
+        kind: "ANESTHESIA_FITNESS",
+        title: "Anaesthesia fitness",
+        effectiveDate: "2026-04-04",
+        summary: "ASA III; spinal + GA plan documented.",
+      },
+    ],
+    labs: [
+      {
+        panel: "Pre-op panel",
+        collectedAt: "2026-04-04",
+        impression: "Hb 12.4; glucose 102; TSH 2.1.",
+      },
+    ],
+    specialistNotes: [
+      {
+        specialty: "Orthopaedic surgery",
+        dated: "2026-04-03",
+        signed: false,
+        headline: "Left TKA scheduled — posterior-stabilised implant.",
+      },
+      {
+        specialty: "Cardiology",
+        dated: "2026-04-03",
+        signed: true,
+        headline: "HTN controlled — cleared for intermediate-risk orthopaedic surgery.",
+      },
+    ],
   },
 ];

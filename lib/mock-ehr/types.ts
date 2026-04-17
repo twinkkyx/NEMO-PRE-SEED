@@ -38,12 +38,50 @@ export interface EhrSpecialistNote {
   headline: string;
 }
 
+export interface EhrVitalSignSet {
+  /** ISO date-time or date */
+  at: string;
+  bp?: string;
+  hr?: number;
+  spo2?: number;
+  tempC?: number;
+  rr?: number;
+}
+
+export interface EhrMedicationOrder {
+  name: string;
+  route: string;
+  dose?: string;
+  /** ISO date */
+  started: string;
+  status?: "active" | "held" | "stopped";
+}
+
+export interface EhrOrderLine {
+  text: string;
+  /** ISO date */
+  orderedAt: string;
+  status?: string;
+}
+
 /** ICD-10-CM style problem row (mock coding; not a certified encoder). */
 export interface EhrProblemRow {
   /** e.g. K80.20 */
   icd10: string;
   /** Clinical wording aligned with `diagnoses[]` when both exist */
   description: string;
+  /** ISO date when problem was last affirmed on chart */
+  recordedDate?: string;
+  /** e.g. active, resolved, remission — display only */
+  clinicalStatus?: string;
+}
+
+/** Interdisciplinary roster (mock). */
+export interface EhrCareTeamMember {
+  role: string;
+  name: string;
+  /** ISO date or free text */
+  since?: string;
 }
 
 export interface EhrPatient {
@@ -71,4 +109,29 @@ export interface EhrPatient {
   specialistNotes: EhrSpecialistNote[];
   /** Weeks of conservative therapy documented (0 if none) */
   conservativeWeeksDocumented: number;
+  /** Optional richer chart — used for demos and policy weighting. */
+  allergies?: string[];
+  vitals?: EhrVitalSignSet[];
+  medications?: EhrMedicationOrder[];
+  orders?: EhrOrderLine[];
+  /** One-paragraph chart summary for insurer-facing narratives */
+  encounterSummary?: string;
+  /** Longitudinal problems not primary to this admission (demo coding). */
+  pastMedicalHistory?: string[];
+  /** OPD / continuity physician (text). */
+  primaryCarePhysician?: string;
+  /** Structured care team beyond attending. */
+  careTeam?: EhrCareTeamMember[];
+  familyHistory?: string[];
+  socialHistory?: string;
+  immunizations?: string[];
+  /** Anthropometrics at admission (estimated in mock charts). */
+  heightCm?: number;
+  weightKg?: number;
+  bloodGroup?: string;
+  /** e.g. Full code, DNR/DNI — demo only */
+  codeStatus?: string;
+  languagePreferred?: string;
+  /** ADT / billing class stub */
+  patientClass?: string;
 }

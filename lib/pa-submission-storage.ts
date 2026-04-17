@@ -1,4 +1,4 @@
-/** Full PA package persisted after “Submit to insurer” for dashboard drill-down. */
+/** Full PA package persisted after TPA “Send to treating physician” (and updates after physician approval) for dashboard drill-down. */
 
 export type PaPatientBlock = {
   name: string;
@@ -7,11 +7,28 @@ export type PaPatientBlock = {
   uhid: string;
 };
 
+export type PaPhysicalAttachment = {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+};
+
+export const PA_ATTACHMENT_LABELS = [
+  "Photo ID / insurance card copy",
+  "Treating physician certificate / fitness where applicable",
+  "Investigation reports (labs, imaging)",
+  "Provisional diagnosis with ICD-10",
+  "Estimated break-up of hospitalisation charges",
+] as const;
+
 export type PaSubmissionDetail = {
   id: string;
   ref: string;
   submittedAt: string;
   status: string;
+  /** Chart attending when the package is filed (for physician matching). */
+  treatingPhysicianName?: string;
   insurerName: string;
   tpaName: string;
   patient: PaPatientBlock;
@@ -51,7 +68,7 @@ export type PaSubmissionDetail = {
     implants: string;
     total: string;
   };
-  attachmentsChecklist: { label: string; included: boolean }[];
+  attachmentsChecklist: { label: string; included: boolean; files: PaPhysicalAttachment[] }[];
   justificationLetter: string;
 };
 
@@ -75,17 +92,13 @@ export function savePaDetail(detail: PaSubmissionDetail) {
   localStorage.setItem(DETAIL_KEY, JSON.stringify(map));
 }
 
-export function getPaDetailById(id: string): PaSubmissionDetail | null {
-  const map = loadPaDetailMap();
-  return map[id] ?? null;
-}
-
 /** Cost / clinical blocks vary slightly by diagnosis for a realistic filled PA. */
 export function buildPaSubmissionDetail(input: {
   id: string;
   ref: string;
   submittedAt: string;
   status?: string;
+  treatingPhysicianName?: string;
   patientName: string;
   age: string;
   gender: string;
@@ -98,6 +111,7 @@ export function buildPaSubmissionDetail(input: {
   plannedProcedure: string;
   icd10: string;
   justificationLetter: string;
+  attachmentUploads?: Record<string, PaPhysicalAttachment[]>;
 }): PaSubmissionDetail {
   const dx = input.diagnosis.toLowerCase();
   const presenting =
@@ -130,11 +144,22 @@ export function buildPaSubmissionDetail(input: {
         ? "INR 1,18,000 (indicative package estimate)"
         : "INR 1,52,000 (indicative package estimate)";
 
+  const uploads = input.attachmentUploads ?? null;
+  const attachmentsChecklist = PA_ATTACHMENT_LABELS.map((label) => {
+    const files = uploads?.[label] ?? [];
+    return {
+      label,
+      included: uploads ? files.length > 0 : true,
+      files,
+    };
+  });
+
   return {
     id: input.id,
     ref: input.ref,
     submittedAt: input.submittedAt,
     status: input.status ?? "Sent to insurer",
+    treatingPhysicianName: input.treatingPhysicianName,
     insurerName: input.insurerName,
     tpaName: input.tpaName,
     patient: {
@@ -179,13 +204,60 @@ export function buildPaSubmissionDetail(input: {
       implants: dx.includes("cabg") ? "As per use" : "—",
       total,
     },
-    attachmentsChecklist: [
-      { label: "Photo ID / insurance card copy", included: true },
-      { label: "Treating physician certificate / fitness where applicable", included: true },
-      { label: "Investigation reports (labs, imaging)", included: true },
-      { label: "Provisional diagnosis with ICD-10", included: true },
-      { label: "Estimated break-up of hospitalisation charges", included: true },
-    ],
+    attachmentsChecklist,
     justificationLetter: input.justificationLetter,
   };
+}
+
+function builtInDemoPaDetail(id: string): PaSubmissionDetail | null {
+  if (id === "PA2026123411") {
+    return buildPaSubmissionDetail({
+      id,
+      ref: id,
+      submittedAt: "12 Apr 2026, 10:22 am",
+      status: "Awaiting physician approval",
+      treatingPhysicianName: "Dr. Arvind Menon",
+      patientName: "Ananya Mehta",
+      age: "34",
+      gender: "Female",
+      uhid: "UHID-DEMO-APPEND",
+      diagnosis: "Appendicitis",
+      reasonForPa: "Surgical management of acute appendicitis; insurer cashless PA.",
+      insurerName: "HDFC Ergo",
+      policyNumber: "HDFC-DEMO-1000",
+      tpaName: "MediAssist",
+      plannedProcedure: "Laparoscopic appendectomy",
+      icd10: "K35.80",
+      justificationLetter:
+        "PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: Ananya Mehta\nProvisional diagnosis: Appendicitis (ICD-10 K35.80)\nProposed procedure: Laparoscopic appendectomy\n\nClinical presentation and investigations support acute appendicitis. The surgical team has documented indication and plan.\n\nWe request HDFC Ergo to authorise expedited surgical management.\n\nSurgical team",
+    });
+  }
+  if (id === "PA2026121089") {
+    return buildPaSubmissionDetail({
+      id,
+      ref: id,
+      submittedAt: "11 Apr 2026, 06:41 pm",
+      status: "Sent to insurer",
+      treatingPhysicianName: "Dr. Meera Iyer",
+      patientName: "R. Natarajan",
+      age: "62",
+      gender: "Male",
+      uhid: "UHID-DEMO-CABG",
+      diagnosis: "CABG",
+      reasonForPa: "Elective coronary artery bypass grafting; cashless PA.",
+      insurerName: "Star Health",
+      policyNumber: "STAR-DEMO-9000",
+      tpaName: "MediAssist",
+      plannedProcedure: "CABG — on-pump",
+      icd10: "I25.10",
+      justificationLetter:
+        "PRIOR AUTHORISATION — CLINICAL JUSTIFICATION\n\nPatient: R. Natarajan\nProvisional diagnosis: CABG (ICD-10 I25.10)\nProposed procedure: CABG — on-pump\n\nSignificant CAD with indication for surgical revascularisation per cardiology and CTVS.\n\nWe request Star Health to grant pre-authorisation for the proposed cardiac surgery.\n\nCardiology / CTVS team",
+    });
+  }
+  return null;
+}
+
+export function getPaDetailById(id: string): PaSubmissionDetail | null {
+  const map = loadPaDetailMap();
+  return map[id] ?? builtInDemoPaDetail(id);
 }

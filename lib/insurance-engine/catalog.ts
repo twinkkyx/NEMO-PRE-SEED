@@ -46,7 +46,7 @@ export const MOCK_PRODUCT_LINES: MockProductLine[] = [
     sumInsuredExample: "₹8L — proportional room rent",
     guidelinePackId: "HDFC-PA-IPD-2026.2",
     headlineThresholds: [
-      "Medical necessity in writing: simpler care that did not work, recent tests that support the diagnosis, then why hospital care or the procedure is needed",
+      "Medical necessity must be diagnosis-specific: disease pathway, objective findings, and why this exact intervention is needed now (tumor cases include site/stage + histopathology linkage)",
       "Procedure text must map to schedule bucket (synonym table in engine)",
       "Network hospital + active endorsement simulated in eligibility stub",
     ],
