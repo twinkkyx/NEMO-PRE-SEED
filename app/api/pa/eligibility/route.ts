@@ -23,6 +23,7 @@ export async function POST(request: Request) {
     diagnosis?: string;
     plannedProcedure?: string;
     reasonForPa?: string;
+    physicianJustification?: string;
     policyNumber?: string;
     asOfDate?: string;
   };
@@ -55,6 +56,7 @@ export async function POST(request: Request) {
     diagnosis: (body.diagnosis ?? ehr.diagnoses[0] ?? "").trim(),
     plannedProcedure: (body.plannedProcedure ?? "").trim(),
     reasonForPa: (body.reasonForPa ?? "").trim(),
+    physicianJustification: (body.physicianJustification ?? "").trim(),
     policyNumber: (body.policyNumber ?? ehr.policyNumberOnFile).trim(),
     ehr,
   };

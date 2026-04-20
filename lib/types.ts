@@ -1,6 +1,6 @@
 /** Client / API shapes aligned with Prisma enums (mock + future DB). */
 
-export type UserRole = "doctor" | "admin" | "manager";
+export type UserRole = "doctor" | "admin" | "manager" | "patient";
 
 export type CaseStatus =
   | "DRAFT_CREATED"

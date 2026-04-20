@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 const DEMO_PASSWORD = "demo";
 const TPA_EMAIL = "tpa@nemo.demo";
 const PHYSICIAN_EMAIL = "doctor@nemo.demo";
+const PATIENT_EMAIL = "patient@nemo.demo";
 
 function CheckIcon({ className }: { className?: string }) {
   return (
@@ -36,6 +37,12 @@ export default function LoginPage() {
 
   const fillPhysicianDemo = useCallback(() => {
     setEmail(PHYSICIAN_EMAIL);
+    setPassword(DEMO_PASSWORD);
+    setError(null);
+  }, []);
+
+  const fillPatientDemo = useCallback(() => {
+    setEmail(PATIENT_EMAIL);
     setPassword(DEMO_PASSWORD);
     setError(null);
   }, []);
@@ -89,13 +96,14 @@ export default function LoginPage() {
           <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-violet-700/90">NeMo prototype</p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
             <span className="bg-gradient-to-r from-violet-700 via-violet-600 to-indigo-600 bg-clip-text text-transparent">
-              Medical oversight
+              Two-way prior auth support
             </span>{" "}
-            for prior auth
+            for doctors and patients
           </h1>
           <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-600">
-            The TPA desk builds the cashless PA packet in NeMo, then sends it to the treating physician on the chart for
-            sign-off. Physicians sign in separately to approve what the TPA routed to them before it goes to the insurer.
+            NeMo now supports both sides of the denial problem: treating doctors get automated draft justification, and patients
+            can preview likely policy coverage before discharge. Hospital TPA teams use NeMo as a forwarding desk, not as clinical
+            decision-makers.
           </p>
           <ul className="mt-8 max-w-md space-y-3 text-sm text-slate-700">
             <li className="flex gap-3">
@@ -103,8 +111,8 @@ export default function LoginPage() {
                 <CheckIcon className="h-3.5 w-3.5" />
               </span>
               <span>
-                <strong className="font-semibold text-slate-900">Chart-grounded extraction</strong> — dynamic PA profile from the
-                mock hospital record, not canned packs.
+                <strong className="font-semibold text-slate-900">Doctor-first justification</strong> — generate and review
+                diagnosis-specific clinical narratives from chart evidence.
               </span>
             </li>
             <li className="flex gap-3">
@@ -112,8 +120,8 @@ export default function LoginPage() {
                 <CheckIcon className="h-3.5 w-3.5" />
               </span>
               <span>
-                <strong className="font-semibold text-slate-900">Insurer thresholds</strong> — Star Health & HDFC Ergo rules
-                compiled against the same snapshot.
+                <strong className="font-semibold text-slate-900">Patient coverage advisor</strong> — policy terms and benefits are
+                translated into plain-language coverage outlook and risk flags.
               </span>
             </li>
             <li className="flex gap-3">
@@ -121,8 +129,8 @@ export default function LoginPage() {
                 <CheckIcon className="h-3.5 w-3.5" />
               </span>
               <span>
-                <strong className="font-semibold text-slate-900">Physician gate</strong> — TPA files to the attending on the
-                chart; the doctor approves from their own inbox before insurer submission.
+                <strong className="font-semibold text-slate-900">Forwarding desk workflow</strong> — hospital TPA compiles and
+                routes packets to insurer TPAs after physician sign-off.
               </span>
             </li>
           </ul>
@@ -146,7 +154,7 @@ export default function LoginPage() {
           <div className="relative overflow-hidden rounded-3xl border border-white/60 bg-white/80 shadow-2xl shadow-violet-500/10 ring-1 ring-slate-200/80 backdrop-blur-xl">
             <div className="absolute -right-16 -top-16 h-40 w-40 rounded-full bg-violet-200/30 blur-2xl" aria-hidden />
             <div className="relative px-6 py-8 sm:px-8 sm:py-9">
-              <h2 className="text-center text-lg font-semibold text-slate-900">TPA desk sign-in</h2>
+              <h2 className="text-center text-lg font-semibold text-slate-900">Sign in to NeMo demo</h2>
               <p className="mt-1 text-center text-xs text-slate-600">
                 Demo password for every account is <span className="font-mono font-medium">{DEMO_PASSWORD}</span>.
               </p>
@@ -160,6 +168,17 @@ export default function LoginPage() {
                 >
                   <span className="block font-semibold text-slate-900">Use demo TPA credentials</span>
                   <span className="mt-0.5 block font-mono text-[11px] text-violet-900">{TPA_EMAIL}</span>
+                </button>
+              </div>
+              <div className="mt-3">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={fillPatientDemo}
+                  className="w-full rounded-xl border border-cyan-300/80 bg-gradient-to-br from-cyan-50 to-blue-50/80 px-3 py-3 text-left text-xs shadow-sm ring-1 ring-cyan-200/50 transition hover:border-cyan-400 disabled:cursor-not-allowed disabled:opacity-55"
+                >
+                  <span className="block font-semibold text-slate-900">Use demo patient credentials</span>
+                  <span className="mt-0.5 block font-mono text-[11px] text-cyan-900">{PATIENT_EMAIL}</span>
                 </button>
               </div>
 
@@ -249,8 +268,8 @@ export default function LoginPage() {
                   Treating physician sign-in (demo)
                 </button>
                 <span className="mx-1 text-slate-400">·</span>
-                fills <span className="font-mono text-slate-700">{PHYSICIAN_EMAIL}</span> — inbox shows PAs the TPA sent for your
-                approval.
+                fills <span className="font-mono text-slate-700">{PHYSICIAN_EMAIL}</span> — inbox shows physician sign-off
+                requests from the forwarding desk.
               </p>
               <p className="mt-3 text-center text-[11px] text-slate-500">
                 <Link

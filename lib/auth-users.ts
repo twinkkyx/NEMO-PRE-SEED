@@ -8,7 +8,7 @@ export const DEMO_USERS: MockUser[] = [
     password: "demo",
     name: "Meera Nair",
     role: "admin",
-    hospitalName: "City General Hospital — TPA desk",
+    hospitalName: "City General Hospital — Forwarding desk",
   },
   {
     id: "usr_admin_1",
@@ -24,6 +24,14 @@ export const DEMO_USERS: MockUser[] = [
     password: "demo",
     name: "Dr. Arvind Menon",
     role: "doctor",
+    hospitalName: "City General Hospital",
+  },
+  {
+    id: "usr_patient_1",
+    email: "patient@nemo.demo",
+    password: "demo",
+    name: "Ananya Mehta",
+    role: "patient",
     hospitalName: "City General Hospital",
   },
   {

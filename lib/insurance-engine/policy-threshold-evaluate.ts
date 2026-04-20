@@ -227,19 +227,20 @@ function evalShKyc(row: PolicyThresholdRow, ctx: EvaluationContext): ThresholdCh
 }
 
 function evalShNarrMin(row: PolicyThresholdRow, ctx: EvaluationContext): ThresholdCheckResult {
-  const pass = ctx.reasonForPa.length >= 25;
+  const narrative = (ctx.physicianJustification ?? ctx.reasonForPa).trim();
+  const pass = narrative.length >= 25;
   return {
     id: row.clauseRef,
     question: asQuestion(row),
     answer: pass ? "yes" : "no",
     source: pass
-      ? withClause(row, `Reason text is ${ctx.reasonForPa.length} characters — enough for a short paragraph.`)
-      : withClause(row, "Reason for approval is still very short; add a few sentences a reviewer can read once."),
+      ? withClause(row, `Clinical narrative is ${narrative.length} characters — enough for a short paragraph.`)
+      : withClause(row, "Clinical narrative is still very short; add a few sentences a reviewer can read once."),
   };
 }
 
 function evalHdfcNecTxt(row: PolicyThresholdRow, ctx: EvaluationContext): ThresholdCheckResult {
-  const pass = analyzeHdfcMedicalNecessityNarrative(ctx.reasonForPa).pass;
+  const pass = analyzeHdfcMedicalNecessityNarrative(ctx.physicianJustification ?? ctx.reasonForPa).pass;
   return {
     id: row.clauseRef,
     question: asQuestion(row),

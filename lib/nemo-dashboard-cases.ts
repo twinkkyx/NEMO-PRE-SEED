@@ -5,8 +5,8 @@ export type NemoCaseListStatus =
   | "Approved"
   | "Query raised"
   | "Rejected"
-  | "Awaiting physician approval"
-  | "Sent to insurer";
+  | "Ready for physician sign-off"
+  | "Forwarded to insurer";
 
 export type NemoCaseListRow = {
   id: string;
@@ -16,7 +16,7 @@ export type NemoCaseListRow = {
   ref: string;
   submittedAt: string;
   status: NemoCaseListStatus;
-  /** From chart `attendingPhysician` when TPA sends the package for sign-off */
+  /** From chart `attendingPhysician` when forwarding desk routes for sign-off */
   treatingPhysicianName?: string;
 };
 
@@ -40,7 +40,7 @@ export function treatingPhysicianMatchesViewer(viewerName: string, attendingOnCa
 }
 
 export function caseVisibleToPhysician(viewerName: string, row: NemoCaseListRow): boolean {
-  if (row.status !== "Awaiting physician approval") return false;
+  if (row.status !== "Ready for physician sign-off") return false;
   return treatingPhysicianMatchesViewer(viewerName, row.treatingPhysicianName);
 }
 

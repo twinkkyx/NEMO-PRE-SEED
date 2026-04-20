@@ -1,4 +1,4 @@
-/** Full PA package persisted after TPA “Send to treating physician” (and updates after physician approval) for dashboard drill-down. */
+/** Full PA package persisted after forwarding desk route + physician sign-off workflow. */
 
 export type PaPatientBlock = {
   name: string;
@@ -51,6 +51,11 @@ export type PaSubmissionDetail = {
     durationOfAilment: string;
     relevantFindings: string;
     pastHistory: string;
+  };
+  patientCoverageSummary?: {
+    decision: "likely_covered" | "partial_or_uncertain" | "not_covered_or_high_risk";
+    summary: string;
+    nextSteps: string[];
   };
   treatment: {
     lineOfTreatment: string;
@@ -111,6 +116,7 @@ export function buildPaSubmissionDetail(input: {
   plannedProcedure: string;
   icd10: string;
   justificationLetter: string;
+  patientCoverageSummary?: PaSubmissionDetail["patientCoverageSummary"];
   attachmentUploads?: Record<string, PaPhysicalAttachment[]>;
 }): PaSubmissionDetail {
   const dx = input.diagnosis.toLowerCase();
@@ -158,7 +164,7 @@ export function buildPaSubmissionDetail(input: {
     id: input.id,
     ref: input.ref,
     submittedAt: input.submittedAt,
-    status: input.status ?? "Sent to insurer",
+    status: input.status ?? "Forwarded to insurer",
     treatingPhysicianName: input.treatingPhysicianName,
     insurerName: input.insurerName,
     tpaName: input.tpaName,
@@ -193,6 +199,7 @@ export function buildPaSubmissionDetail(input: {
       plannedProcedure: input.plannedProcedure,
       reasonForAdmission: input.reasonForPa,
     },
+    patientCoverageSummary: input.patientCoverageSummary,
     costEstimate: {
       roomRent: dx.includes("cabg") ? "INR 1,40,000" : "INR 28,000",
       nursing: dx.includes("cabg") ? "INR 45,000" : "INR 12,000",
@@ -215,7 +222,7 @@ function builtInDemoPaDetail(id: string): PaSubmissionDetail | null {
       id,
       ref: id,
       submittedAt: "12 Apr 2026, 10:22 am",
-      status: "Awaiting physician approval",
+      status: "Ready for physician sign-off",
       treatingPhysicianName: "Dr. Arvind Menon",
       patientName: "Ananya Mehta",
       age: "34",
@@ -237,7 +244,7 @@ function builtInDemoPaDetail(id: string): PaSubmissionDetail | null {
       id,
       ref: id,
       submittedAt: "11 Apr 2026, 06:41 pm",
-      status: "Sent to insurer",
+      status: "Forwarded to insurer",
       treatingPhysicianName: "Dr. Meera Iyer",
       patientName: "R. Natarajan",
       age: "62",

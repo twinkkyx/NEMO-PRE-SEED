@@ -27,7 +27,11 @@ export function AppShell({
                 NeMo
               </span>
               <span className="hidden font-normal text-slate-500 sm:inline">
-                {user.role === "doctor" ? "Treating physician — PA approvals (demo)" : "TPA — prior auth (demo)"}
+                {user.role === "doctor"
+                  ? "Treating physician — justification review (demo)"
+                  : user.role === "patient"
+                    ? "Patient coverage advisor (demo)"
+                    : "Hospital forwarding desk — PA routing (demo)"}
               </span>
             </Link>
             <Link
@@ -43,7 +47,12 @@ export function AppShell({
             <div className="hidden text-sm sm:block">
               <p className="font-medium text-slate-900">{user.name}</p>
               <p className="text-xs text-slate-500">
-                {user.email === "tpa@nemo.demo" ? "TPA desk" : user.role} · {user.hospitalName}
+                {user.email === "tpa@nemo.demo"
+                  ? "Forwarding desk"
+                  : user.role === "patient"
+                    ? "Patient"
+                    : user.role}{" "}
+                · {user.hospitalName}
               </p>
             </div>
             <form action="/api/auth/logout" method="POST">

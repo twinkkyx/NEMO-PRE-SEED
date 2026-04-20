@@ -210,7 +210,7 @@ const staticCases: PatientCaseDetail[] = [
         eventType: "PRIOR_AUTH_SUBMITTED",
         occurredAt: "2026-04-08T14:20:00.000Z",
         title: "Prior auth package submitted",
-        detail: "Email to TPA desk",
+        detail: "Email to forwarding desk",
       },
     ],
     documents: [],

@@ -24,7 +24,9 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
       <div className="rounded-lg border-2 border-slate-800 bg-white p-6 shadow-sm">
         <div className="border-b-2 border-slate-800 pb-3 text-center">
           <h1 className="text-lg font-bold text-slate-900">Pre-Authorisation / Cashless Hospitalisation Request</h1>
-          <p className="mt-1 text-xs text-slate-600">Typical fields required by insurers / TPAs for cashless PA (filled package)</p>
+          <p className="mt-1 text-xs text-slate-600">
+            Physician-authored clinical package with forwarding metadata for insurer TPAs
+          </p>
         </div>
         <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
           <p>
@@ -32,13 +34,13 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
             <span className="font-mono font-medium">{d.ref}</span>
           </p>
           <p>
-            <span className="text-slate-500">Prepared / submitted:</span> {d.submittedAt}
+            <span className="text-slate-500">Prepared / routed:</span> {d.submittedAt}
           </p>
           <p>
             <span className="text-slate-500">Insurer:</span> {d.insurerName}
           </p>
           <p>
-            <span className="text-slate-500">TPA:</span> {d.tpaName}
+            <span className="text-slate-500">Forwarding channel (insurer TPA):</span> {d.tpaName}
           </p>
           <p className="sm:col-span-2">
             <span className="text-slate-500">Status:</span> <span className="font-medium text-slate-900">{d.status}</span>
@@ -63,6 +65,32 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
         <FormRow label="Insurer" value={d.insurerName} />
         <FormRow label="TPA" value={d.tpaName} />
       </Section>
+
+      {d.patientCoverageSummary ? (
+        <section className="rounded-lg border border-cyan-200 bg-cyan-50/60">
+          <h2 className="border-b border-cyan-200 bg-cyan-100/70 px-4 py-2 text-sm font-semibold text-cyan-950">
+            2A. Patient coverage guidance (for billing transparency)
+          </h2>
+          <div className="space-y-3 px-4 py-3 text-sm text-cyan-950">
+            <p>
+              <span className="font-semibold">Coverage outlook:</span>{" "}
+              {d.patientCoverageSummary.decision === "likely_covered"
+                ? "Likely covered"
+                : d.patientCoverageSummary.decision === "partial_or_uncertain"
+                  ? "Partial / uncertain"
+                  : "Not covered or high-risk"}
+            </p>
+            <p>{d.patientCoverageSummary.summary}</p>
+            {d.patientCoverageSummary.nextSteps.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5">
+                {d.patientCoverageSummary.nextSteps.map((step, idx) => (
+                  <li key={`${step}-${idx}`}>{step}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
 
       <Section title="3. Hospital details">
         <FormRow label="Hospital name" value={d.hospital.name} />
@@ -107,7 +135,7 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
         </div>
       </Section>
 
-      <Section title="8. Attachments checklist (typical insurer / TPA requirements)">
+      <Section title="8. Attachments checklist (forwarding desk)">
         <ul className="divide-y divide-slate-100">
           {d.attachmentsChecklist.map((a) => (
             <li key={a.label} className="py-2 text-sm">
@@ -131,7 +159,7 @@ export function PaPackageView({ d }: { d: PaSubmissionDetail }) {
 
       <section className="rounded-lg border border-slate-200 bg-white">
         <h2 className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-900">
-          9. Clinical justification letter
+          9. Physician clinical justification letter
         </h2>
         <pre className="max-h-[480px] overflow-auto whitespace-pre-wrap p-4 text-sm leading-relaxed text-slate-800">
           {d.justificationLetter}

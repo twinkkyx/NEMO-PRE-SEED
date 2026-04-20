@@ -23,6 +23,8 @@ export const config = {
   matcher: [
     "/dashboard",
     "/dashboard/:path*",
+    "/coverage",
+    "/coverage/:path*",
     "/cases",
     "/cases/:path*",
     "/analytics",

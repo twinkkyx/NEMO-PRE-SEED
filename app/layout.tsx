@@ -13,8 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "NeMo — Medical oversight",
-  description: "Hospital prior authorization and claims workflow for internal teams",
+  title: "NeMo — doctor + patient prior auth clarity",
+  description:
+    "Doctor-side medical justification automation and patient-side policy coverage guidance, with hospital forwarding workflows.",
 };
 
 export default function RootLayout({

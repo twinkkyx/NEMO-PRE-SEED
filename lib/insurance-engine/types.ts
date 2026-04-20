@@ -10,6 +10,8 @@ export interface EvaluationContext {
   diagnosis: string;
   plannedProcedure: string;
   reasonForPa: string;
+  /** Physician-owned narrative for medical necessity, if available. */
+  physicianJustification?: string;
   policyNumber: string;
   ehr: EhrPatient;
 }

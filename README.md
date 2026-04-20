@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# NeMo prototype
 
-## Getting Started
+NeMo is a Next.js prototype for hospital pre-authorisation workflows with a **two-way model**:
 
-First, run the development server:
+1. **Doctor side**: automate and improve physician medical-necessity justification drafts.
+2. **Patient side**: provide plain-language policy coverage guidance before discharge surprises.
+
+Hospital TPA teams are modeled as a **forwarding desk** (compile + route), not as clinical decision-makers.
+
+## Core demo flows
+
+- **Forwarding desk (admin/tpa demo user)**
+  - Creates routed PA cases from chart-linked mock EHR data.
+  - Runs eligibility cross-checks.
+  - Compiles attachments and routes case to treating physician.
+- **Treating physician**
+  - Reviews clinical package + justification.
+  - Signs off to forward to insurer.
+- **Patient**
+  - Uses a dedicated policy coverage advisor view (`/coverage`) to understand potential denial / out-of-pocket risk.
+
+## Demo credentials
+
+All demo passwords are `demo`:
+
+- `tpa@nemo.demo` (forwarding desk)
+- `doctor@nemo.demo` (treating physician)
+- `patient@nemo.demo` (patient coverage advisor)
+
+## Local development
 
 ```bash
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000/login`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Quality checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Before shipping changes, run:
 
-## Learn More
+```bash
+npm run lint
+npm run build
+```
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+CI runs the same commands.

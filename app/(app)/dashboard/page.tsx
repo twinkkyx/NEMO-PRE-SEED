@@ -18,7 +18,7 @@ const SEED_CASES: NemoCaseListRow[] = [
     insurer: "HDFC Ergo",
     ref: "PA2026123411",
     submittedAt: "12 Apr 2026, 10:22 am",
-    status: "Awaiting physician approval",
+    status: "Ready for physician sign-off",
     treatingPhysicianName: "Dr. Arvind Menon",
   },
   {
@@ -28,7 +28,7 @@ const SEED_CASES: NemoCaseListRow[] = [
     insurer: "Star Health",
     ref: "PA2026121089",
     submittedAt: "11 Apr 2026, 06:41 pm",
-    status: "Sent to insurer",
+    status: "Forwarded to insurer",
     treatingPhysicianName: "Dr. Meera Iyer",
   },
 ];
@@ -65,11 +65,13 @@ export default function DashboardPage() {
   }, []);
 
   const isDoctor = me?.role === "doctor";
+  const isPatient = me?.role === "patient";
   const isLoadingMe = me === undefined;
 
-  const visibleCases = isDoctor
-    ? submittedCases.filter((c) => caseVisibleToPhysician(me!.name, c))
-    : submittedCases;
+  const visibleCases =
+    isDoctor && me
+      ? submittedCases.filter((c) => caseVisibleToPhysician(me.name, c))
+      : submittedCases;
 
   function statusPill(status: NemoCaseListStatus) {
     const base = "inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide";
@@ -79,9 +81,9 @@ export default function DashboardPage() {
       return <span className={`${base} bg-rose-100 text-rose-900 ring-1 ring-rose-200/80`}>{status}</span>;
     if (status === "Query raised")
       return <span className={`${base} bg-amber-100 text-amber-950 ring-1 ring-amber-200/80`}>{status}</span>;
-    if (status === "Sent to insurer")
+    if (status === "Forwarded to insurer")
       return <span className={`${base} bg-sky-100 text-sky-950 ring-1 ring-sky-200/80`}>{status}</span>;
-    if (status === "Awaiting physician approval")
+    if (status === "Ready for physician sign-off")
       return <span className={`${base} bg-teal-100 text-teal-950 ring-1 ring-teal-200/80`}>{status}</span>;
     return <span className={`${base} bg-violet-100 text-violet-900 ring-1 ring-violet-200/80`}>{status}</span>;
   }
@@ -96,43 +98,65 @@ export default function DashboardPage() {
         <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-violet-700/90">
-              {isDoctor ? "Clinical" : "TPA desk"}
+              {isDoctor ? "Clinical" : isPatient ? "Patient" : "Forwarding desk"}
             </p>
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-              {isDoctor ? "PA approvals for you" : "Pre-authorisation cases"}
+              {isDoctor ? "Physician approvals for you" : isPatient ? "Coverage clarity for your treatment" : "Pre-authorisation routing"}
             </h1>
             <p className="max-w-xl text-sm leading-relaxed text-slate-600">
               {isDoctor
-                ? "Prior auth packets the TPA desk completed and routed to you for sign-off. Approve from the case detail to release to insurer submission."
-                : "Track PAs sent for physician approval and those already forwarded. Start a new intake with the NeMo flow."}
+                ? "Review the physician justification and clinical evidence for cases routed to your name. Sign-off releases the package to insurer submission."
+                : isPatient
+                  ? "NeMo checks your policy terms against your planned treatment so you can understand likely insurer payment and potential out-of-pocket risk before discharge."
+                  : "Route completed clinical packets from treating teams. The desk compiles attachments, forwards to physicians for sign-off, and then sends to insurer TPAs."}
             </p>
             {isDoctor && !isLoadingMe && visibleCases.length === 0 ? (
               <p className="max-w-xl text-xs leading-relaxed text-slate-500">
-                Demo: complete a PA as the TPA for a patient whose chart lists you as attending (e.g. Dr. Arvind Menon on the
-                in-patient catalogue), or open the sample row if your browser still has seed data.
+                Demo: complete a PA as the forwarding desk for a patient whose chart lists you as attending (e.g. Dr. Arvind Menon on
+                the in-patient catalogue), or open the sample row if your browser still has seed data.
               </p>
             ) : null}
           </div>
-          {!isDoctor && !isLoadingMe ? (
+          {!isDoctor && !isPatient && !isLoadingMe ? (
             <Link
               href="/cases/new"
               className="inline-flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-violet-500/25 transition hover:from-violet-500 hover:to-indigo-500 hover:shadow-lg hover:shadow-violet-500/30"
             >
-              Create new PA case
+              Create routed PA case
+            </Link>
+          ) : null}
+          {isPatient && !isLoadingMe ? (
+            <Link
+              href="/coverage"
+              className="inline-flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-cyan-500/25 transition hover:from-cyan-500 hover:to-blue-500 hover:shadow-lg hover:shadow-cyan-500/30"
+            >
+              Open policy coverage advisor
             </Link>
           ) : null}
         </div>
       </div>
 
+      {isPatient ? (
+        <div className="rounded-2xl border border-cyan-200/80 bg-cyan-50/70 px-5 py-4 text-sm text-cyan-950 shadow-sm">
+          <p className="font-semibold">Why this matters</p>
+          <p className="mt-1 text-cyan-900/90">
+            Doctors prescribe what is clinically right. Insurers pay what your policy contract allows. NeMo helps bridge that gap
+            before a surprise discharge bill.
+          </p>
+        </div>
+      ) : null}
+
       <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white/95 shadow-md shadow-slate-200/35 ring-1 ring-slate-100/80">
         <div className="border-b border-slate-100 bg-gradient-to-r from-slate-50/90 to-violet-50/30 px-5 py-4">
           <h2 className="text-sm font-semibold text-slate-900">
-            {isDoctor ? "Awaiting your sign-off" : "All PA cases"}
+            {isDoctor ? "Awaiting your sign-off" : isPatient ? "Recent PA outcomes (care team visibility)" : "All routed PA cases"}
           </h2>
           <p className="mt-0.5 text-xs text-slate-600">
             {isDoctor
               ? "Rows match the treating physician on the chart where possible."
-              : "Includes packages pending physician approval and those already sent to the insurer."}
+              : isPatient
+                ? "Read-only list so patients can see where approvals stand while using the coverage advisor."
+                : "Includes cases awaiting physician sign-off and those already forwarded to insurer TPAs."}
           </p>
         </div>
         <div className="overflow-x-auto px-2 pb-2">

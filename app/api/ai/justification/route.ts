@@ -5,7 +5,7 @@ function fallbackLetter(payload: Record<string, unknown>) {
   const p = payload as { patientName?: string; policyNumber?: string; diagnosis?: string; procedure?: string };
   return `To,
 The Medical Officer,
-Insurance / TPA Department
+Insurance Department
 
 Re: Request for pre-authorization
 Patient: ${p.patientName ?? "Patient"}
@@ -18,10 +18,10 @@ Given recurrence of pain and impact on daily function, inpatient admission and s
 Expected length of stay: 2-3 days.
 Comorbidities are declared and managed in peri-operative plan.
 
-Kindly approve pre-authorization.
+Kindly approve pre-authorization as per policy terms.
 
 Regards,
-Consultant Surgeon`;
+Treating Consultant`;
 }
 
 export async function POST(request: Request) {
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ source: "fallback", letter: fallbackLetter(payload) });
   }
 
-  const prompt = `Write a formal medical justification letter for insurer pre-authorization.
+  const prompt = `Write a formal physician justification letter for insurer pre-authorization.
 Use these details:
 ${JSON.stringify(payload, null, 2)}
 
@@ -45,7 +45,7 @@ Requirements:
 - cite current investigations and lab results that establish or corroborate the diagnosis (not only a generic “reason for PA”)
 - include why lower-intensity / conservative / outpatient care failed or was inadequate before requesting admission or procedure
 - include expected LOS
-- include consultant signature block
+- include treating consultant signature block
 Return plain text only.`;
 
   const res = await fetch("https://api.anthropic.com/v1/messages", {

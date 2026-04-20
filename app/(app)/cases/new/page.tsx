@@ -21,6 +21,7 @@ import type { PolicyThresholdRow } from "@/lib/insurance-engine/policy-row-types
 import { analyzeHdfcMedicalNecessityNarrative } from "@/lib/insurance-engine/hdfc-medical-necessity-narrative";
 import { buildExtractionFromChart } from "@/lib/nemo-extraction-from-chart";
 import { buildDynamicPaProfile } from "@/lib/nemo-dynamic-extraction";
+import { buildCoverageAdvisorSummary } from "@/lib/coverage-advisor";
 import { getProblemList, problemListClinicalString } from "@/lib/mock-ehr/chart-problems";
 import {
   defaultTpaForInsurer,
@@ -909,7 +910,7 @@ function buildHumanEligibilityStepNarrative(
     return [
       `NeMo confirmed it is running a ${ins} cashless-style pass for ${form.patientName} using hospital ID ${form.uhid}.`,
       polSentence,
-      `The TPA route on the form reads ${form.tpaName || "—"}. In this prototype the eligibility ping is always treated as “active” so later steps have a stable payer context.`,
+      `The insurer TPA forwarding channel on the form reads ${form.tpaName || "—"}. In this prototype the eligibility ping is always treated as “active” so later steps have a stable payer context.`,
     ].join("\n\n");
   }
 
@@ -1064,8 +1065,8 @@ function buildExtractionActivities(
         `Policy number matched: ${form.policyNumber || "member policy on file"}`,
         `Member mapped to UHID ${form.uhid || "available in HIS"}`,
         policyLikelyInactive
-          ? `TPA route: ${form.tpaName} — eligibility ping suggests inactive/blocked policy state (review before proceeding).`
-          : `TPA route: ${form.tpaName} — eligibility ping returned active`,
+          ? `Forwarding channel: ${form.tpaName} — eligibility ping suggests inactive/blocked policy state (review before proceeding).`
+          : `Forwarding channel: ${form.tpaName} — eligibility ping returned active`,
       ],
     },
     {
@@ -1235,6 +1236,11 @@ type NemoRunContextPayload = {
   patients: EhrPatient[];
 };
 
+type JustificationResponse = {
+  source?: string;
+  letter?: string;
+};
+
 async function fetchNemoRunContext(uhid: string, insurer: PrototypeInsurer): Promise<NemoRunContextPayload | null> {
   const params = new URLSearchParams();
   if (uhid.trim()) params.set("uhid", uhid.trim());
@@ -1242,6 +1248,32 @@ async function fetchNemoRunContext(uhid: string, insurer: PrototypeInsurer): Pro
   const res = await fetch(`/api/nemo/run-context?${params}`, { credentials: "include" });
   if (!res.ok) return null;
   return (await res.json()) as NemoRunContextPayload;
+}
+
+async function generatePhysicianJustification(payload: {
+  patientName: string;
+  policyNumber: string;
+  diagnosis: string;
+  procedure: string;
+  reasonForPa: string;
+  attendingPhysician?: string;
+  uhid?: string;
+  insurerName?: string;
+}): Promise<string | null> {
+  try {
+    const res = await fetch("/api/ai/justification", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as JustificationResponse;
+    const letter = typeof data.letter === "string" ? data.letter.trim() : "";
+    return letter.length > 0 ? letter : null;
+  } catch {
+    return null;
+  }
 }
 
 function traceLineToReadable(line: string): string {
@@ -2013,7 +2045,7 @@ export default function NewCasePage() {
     void fetch("/api/auth/me", { credentials: "include" })
       .then((r) => r.json() as Promise<{ user: { role: string } | null }>)
       .then((d) => {
-        if (d.user?.role === "doctor") router.replace("/dashboard");
+        if (d.user?.role === "doctor" || d.user?.role === "patient") router.replace("/dashboard");
       });
   }, [router]);
 
@@ -2148,9 +2180,9 @@ export default function NewCasePage() {
         }),
         status:
           phase === "letter" && letterTypedComplete
-            ? "Ready to send to treating physician"
+            ? "Ready for physician sign-off routing"
             : phase === "letter"
-              ? "Generating justification letter"
+              ? "Generating physician justification"
               : "Human review — PA packet",
         treatingPhysicianName: nemoContext?.chart?.attendingPhysician,
         patientName: form.patientName,
@@ -2168,9 +2200,17 @@ export default function NewCasePage() {
         justificationLetter:
           letterPreview.trim().length > 0
             ? letterPreview
-            : "Not generated yet. Use “Write justification letter” to produce Section 9 (clinical justification) for the insurer / TPA packet.",
+            : "Not generated yet. Use “Generate physician justification” to produce Section 9 (clinical justification) for insurer review.",
       }),
-    [attachmentUploads, form, icdCode, letterPreview, phase, letterTypedComplete, nemoContext?.chart?.attendingPhysician],
+    [
+      attachmentUploads,
+      form,
+      icdCode,
+      letterPreview,
+      phase,
+      letterTypedComplete,
+      nemoContext?.chart?.attendingPhysician,
+    ],
   );
 
   const totalAttachedFiles = useMemo(
@@ -2377,6 +2417,7 @@ export default function NewCasePage() {
             diagnosis: formForRun.diagnosis,
             plannedProcedure: formForRun.plannedProcedure,
             reasonForPa: formForRun.reasonForPa,
+            physicianJustification: letterPreview.trim(),
             policyNumber: formForRun.policyNumber,
           }),
         });
@@ -2470,7 +2511,18 @@ export default function NewCasePage() {
     setPhase("letter");
     setLetterTypedComplete(false);
     setLetterPreview("");
-    const full = buildJustificationLetter(form, icdCode, nemoContext?.chart ?? null, requirements);
+    const fallback = buildJustificationLetter(form, icdCode, nemoContext?.chart ?? null, requirements);
+    const aiDraft = await generatePhysicianJustification({
+      patientName: form.patientName,
+      policyNumber: form.policyNumber,
+      diagnosis: form.diagnosis,
+      procedure: form.plannedProcedure,
+      reasonForPa: form.reasonForPa,
+      attendingPhysician: nemoContext?.chart?.attendingPhysician,
+      insurerName: form.insurerName,
+      uhid: form.uhid,
+    });
+    const full = aiDraft ?? fallback;
     for (let i = 1; i <= full.length; i++) {
       setLetterPreview(full.slice(0, i));
       await sleep(10);
@@ -2496,11 +2548,12 @@ export default function NewCasePage() {
     });
     const justification = letterPreview.trim() || buildJustificationLetter(form, icdCode, nemoContext?.chart ?? null, requirements);
     const treatingPhysicianName = nemoContext?.chart?.attendingPhysician;
+    const coverageSummary = buildCoverageAdvisorSummary(requirements);
     const detail = buildPaSubmissionDetail({
       id,
       ref: id,
       submittedAt,
-      status: "Awaiting physician approval",
+      status: "Ready for physician sign-off",
       treatingPhysicianName,
       patientName: form.patientName,
       age: form.age,
@@ -2515,6 +2568,7 @@ export default function NewCasePage() {
       icd10: icdCode,
       attachmentUploads,
       justificationLetter: justification,
+      patientCoverageSummary: coverageSummary,
     });
     savePaDetail(detail);
 
@@ -2527,7 +2581,7 @@ export default function NewCasePage() {
       insurer: detail.insurerName,
       ref: detail.ref,
       submittedAt: detail.submittedAt,
-      status: "Awaiting physician approval",
+      status: "Ready for physician sign-off",
       treatingPhysicianName,
     };
     localStorage.setItem("nemoCases", JSON.stringify([outboundCase, ...existing]));
@@ -2558,7 +2612,7 @@ export default function NewCasePage() {
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-widest text-violet-700/85">NeMo intake</p>
                 <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-                  {phase === "form" ? "Create new PA case" : "PA case"}
+                  {phase === "form" ? "Create routed PA case" : "PA case"}
                 </h1>
               </div>
             </div>
@@ -2567,7 +2621,8 @@ export default function NewCasePage() {
             {phase === "form" ? (
               <div className="space-y-6">
                 <p className="text-sm text-slate-600">
-                  Pick a patient from EHR, or type a hospital ID manually. NeMo fills PA details from the matched chart.
+                  Pick a patient from EHR, or type a hospital ID manually. NeMo fills PA details from the matched chart so the
+                  forwarding desk can route physician-authored packets with patient coverage visibility.
                 </p>
                 <div className="rounded-lg border border-violet-200/70 bg-violet-50/60 px-3 py-2 text-xs text-violet-900">
                   Need to edit all clinical data in mock EHR and save it for dynamic extraction?{" "}
@@ -2786,12 +2841,12 @@ export default function NewCasePage() {
               <p className="text-sm font-medium">
                 {crossCheckHasFailure
                   ? "Extraction finished — one or more cross-checks are no. Open each failed row for a full breakdown, attach the missing artefact there, and the check will clear to yes."
-                  : "PA case complete — NeMo has finished extraction and threshold validation."}
+                  : "PA routing package complete — NeMo finished extraction and threshold validation."}
               </p>
             </div>
             {!crossCheckHasFailure && (
               <button onClick={finalizeCase} className="mt-3 rounded-md bg-emerald-700 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-800">
-                Generate Final Human Review
+                Open physician + patient review
               </button>
             )}
           </div>
@@ -2802,7 +2857,7 @@ export default function NewCasePage() {
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
               <p className="font-medium text-slate-900">Human review — pre-authorisation packet</p>
               <p className="mt-1 text-xs text-slate-600">
-                Layout follows fields commonly required on insurer / TPA cashless PA forms (patient particulars, policy, hospital, admission, clinical details, treatment, cost
+                Layout follows fields commonly required on insurer prior-auth forms (patient particulars, policy, hospital, admission, clinical details, treatment, cost
                 break-up, attachments, and clinical justification).
               </p>
             </div>
@@ -2863,7 +2918,7 @@ export default function NewCasePage() {
               onClick={writeJustificationLetter}
               className="rounded-md bg-violet-700 px-4 py-2 text-sm font-medium text-white hover:bg-violet-800"
             >
-              Write justification letter
+              Generate physician justification
             </button>
           </div>
         ) : null}
@@ -2871,9 +2926,9 @@ export default function NewCasePage() {
         {phase === "letter" ? (
           <div className="mt-5 space-y-4">
             <div className="rounded-lg border border-violet-200 bg-violet-50/50 p-4">
-              <h3 className="text-sm font-semibold text-violet-900">Section 9 — Clinical justification (diagnosis-specific)</h3>
+              <h3 className="text-sm font-semibold text-violet-900">Section 9 — Physician clinical justification</h3>
               <p className="mt-1 text-xs text-slate-600">
-                Wording is generated from the diagnosis and procedure entered on the case. When you send, the package goes to the
+                Wording is generated from diagnosis, chart evidence, and AI drafting. When you route this package, it goes to the
                 treating physician on the chart for approval; after sign-off it can be forwarded to the insurer.
               </p>
               <pre className="mt-3 min-h-[120px] whitespace-pre-wrap rounded-md border border-violet-100 bg-white p-3 text-sm leading-relaxed text-slate-800">
@@ -2888,7 +2943,7 @@ export default function NewCasePage() {
                   onClick={() => void sendToTreatingPhysician()}
                   className="mt-3 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
                 >
-                  Send to treating physician
+                  Route for physician sign-off
                 </button>
               ) : null}
             </div>
@@ -2898,8 +2953,8 @@ export default function NewCasePage() {
         {phase === "submitting" ? (
           <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white/95 px-6 text-center">
             <div className="h-10 w-10 animate-spin rounded-full border-2 border-violet-200 border-t-violet-700" aria-hidden />
-            <p className="mt-4 text-base font-medium text-slate-900">Sending to treating physician</p>
-            <p className="mt-2 text-sm text-slate-600">Filing the PA packet for attending sign-off before insurer submission…</p>
+            <p className="mt-4 text-base font-medium text-slate-900">Routing to treating physician</p>
+            <p className="mt-2 text-sm text-slate-600">Filing the PA packet for attending sign-off before insurer forwarding…</p>
           </div>
         ) : null}
         </div>
